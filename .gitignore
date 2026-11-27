@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+
+# Testing and coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Static analysis
+.mypy_cache/
+.ruff_cache/
+
+# Local configuration and secrets
+.env
+.env.*
+
+# IDEs
+.idea/
+.vscode/
+
+# Logs
+*.log
+
+# Experimental results
+tests/results/
+
+# Operating system files
+.DS_Store
+Thumbs.db

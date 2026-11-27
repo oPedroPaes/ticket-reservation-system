@@ -1,0 +1,47 @@
+# Ignora tudo por padrão
+**
+
+# Dependências compartilhadas
+!constraints.txt
+
+# Código de aplicação compartilhado
+!shared/
+!shared/**
+
+# Cenário A
+!scenario-a-monolith/
+!scenario-a-monolith/**
+
+# Cenário B
+!scenario-b-monolith/
+!scenario-b-monolith/**
+
+# Cenário C
+!scenario-c-microservices/
+!scenario-c-microservices/**
+
+# Arquivos gerados pelo Python
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.pyd
+
+# Ambiente virtual
+**/.venv/
+**/venv/
+
+# Cache de análise e teste
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/.coverage
+**/htmlcov/
+
+# Configuração local
+**/.env
+**/.env.*
+**/common.env
+
+# Configuração da IDE
+**/.idea/
+**/.vscode/
