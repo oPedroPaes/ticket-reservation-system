@@ -10,6 +10,8 @@ from shared.observability.context import (
     get_request_context,
 )
 
+def _serialize_identifier(value: object) -> str | None:
+    return str(value) if value is not None else None
 
 class JSONFormatter(logging.Formatter):
     """Format application log records as structured JSON."""
@@ -31,22 +33,28 @@ class JSONFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
 
-            "request_id": getattr(
-                record,
-                "request_id",
-                context.request_id,
+            "request_id": _serialize_identifier(
+                getattr(
+                    record,
+                    "request_id",
+                    context.request_id,
+                )
             ),
 
-            "reservation_id": getattr(
-                record,
-                "reservation_id",
-                context.reservation_id,
+            "reservation_id": _serialize_identifier(
+                getattr(
+                    record,
+                    "reservation_id",
+                    context.reservation_id,
+                )
             ),
 
-            "event_id": getattr(
-                record,
-                "event_id",
-                context.event_id,
+            "event_id": _serialize_identifier(
+                getattr(
+                    record,
+                    "event_id",
+                    context.event_id,
+                )
             ),
         }
 
