@@ -2,7 +2,6 @@
 
 import logging
 from http import HTTPStatus
-from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -17,11 +16,15 @@ from shared.api.errors import (
     ERROR_MESSAGES,
 )
 
-# Logger e constantes
+from shared.observability.context import (
+    REQUEST_ID_HEADER,
+    get_request_context,
+    resolve_request_id,
+)
+
+# Logger
 
 logger = logging.getLogger(__name__)
-
-REQUEST_ID_HEADER = "X-Request-Id"
 
 # Funções auxiliares
 
@@ -33,9 +36,15 @@ def get_request_id(request: Request) -> str:
     )
 
     if not request_id:
+        context = get_request_context()
+
         request_id = (
-            request.headers.get(REQUEST_ID_HEADER)
-            or str(uuid4())
+            context.request_id
+            or resolve_request_id(
+                request.headers.get(
+                    REQUEST_ID_HEADER
+                )
+            )
         )
 
         request.state.request_id = request_id
