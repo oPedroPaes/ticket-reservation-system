@@ -214,10 +214,10 @@ def test_the_key_is_preserved_literally(key):
 
 
 def test_validate_does_not_strip_or_change_the_value():
-    key = "  abcdef  " 
+    key = "  abcdef  "
 
     assert validate_idempotency_key(key) is None
-    assert len(key) == 10 
+    assert len(key) == 10
 
 
 def test_length_is_counted_in_characters_at_the_boundaries():
@@ -233,9 +233,9 @@ def test_length_is_counted_in_characters_at_the_boundaries():
 @pytest.mark.parametrize(
     "key",
     [
-        "        ",  
-        "run42\n001",  
-        "run42\t001", 
+        "        ",
+        "run42\n001",
+        "run42\t001",
         "run42\x00001",
         "run42\x7f001",
         "ção-ñ-üé",
