@@ -34,6 +34,12 @@ def validate_idempotency_key(key: str) -> None:
             "Idempotency key must contain between "
             "8 and 64 characters."
         )
+    try:
+        key.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise InvalidIdempotencyKeyError(
+            "Idempotency key must be valid UTF-8 text."
+        ) from exc
 
 
 def generate_reservation_id(
