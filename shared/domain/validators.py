@@ -1,4 +1,12 @@
-from decimal import Decimal, Context, localcontext
+from decimal import (
+    Context,
+    Decimal,
+    DivisionByZero,
+    InvalidOperation,
+    Overflow,
+    ROUND_HALF_EVEN,
+    localcontext,
+)
 from typing import Final
 
 
@@ -14,6 +22,21 @@ MONETARY_QUANTUM: Final[Decimal] = Decimal("0.01")
 
 CALCULATION_PRECISION: Final[int] = 22
 
+def _create_calculation_context() -> Context:
+    return Context(
+        prec=CALCULATION_PRECISION,
+        rounding=ROUND_HALF_EVEN,
+        Emin=-999999,
+        Emax=999999,
+        capitals=1,
+        clamp=0,
+        flags=[],
+        traps=[
+            InvalidOperation,
+            DivisionByZero,
+            Overflow,
+        ],
+    )
 
 class DomainValidationError(ValueError):
     """Raised when a domain value violates a validation rule."""
@@ -74,7 +97,7 @@ def validate_price(price: Decimal) -> None:
             "Price exceeds the supported monetary range."
         )
 
-    with localcontext(Context(prec=CALCULATION_PRECISION)):
+    with localcontext(_create_calculation_context()):
         if price != price.quantize(MONETARY_QUANTUM):
             raise DomainValidationError(
                 f"Price must not require more than "
@@ -90,7 +113,7 @@ def calculate_total_amount(
     validate_price(unit_price)
     validate_quantity(quantity)
 
-    with localcontext(Context(prec=CALCULATION_PRECISION)):
+    with localcontext(_create_calculation_context()):
         normalized_price = unit_price.quantize(
             MONETARY_QUANTUM
         )
