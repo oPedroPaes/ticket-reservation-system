@@ -51,6 +51,12 @@ class PaymentConfig:
             raise ValueError(
                 "Payment seed must be a non-empty string."
             )
+        try:
+            self.seed.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise ValueError(
+                "Payment seed must be valid UTF-8 text."
+            ) from exc
 
         if not isinstance(self.approval_rate, Decimal):
             raise ValueError(
