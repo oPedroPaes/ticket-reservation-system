@@ -1,0 +1,1 @@
+# Pacote compartilhado entre os cenários.
