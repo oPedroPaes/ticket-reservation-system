@@ -34,7 +34,12 @@ def validate_decimal_string(value: object) -> Decimal:
     return Decimal(value)
 
 def normalize_utc(value: datetime) -> datetime:
-    return value.astimezone(timezone.utc)
+    try:
+        return value.astimezone(timezone.utc)
+    except OverflowError as exc:
+        raise ValueError(
+            "Datetime is outside the supported UTC range"
+        ) from exc
 
 def validate_datetime_string(value: object) -> str:
     if not isinstance(value, str):
