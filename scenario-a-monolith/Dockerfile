@@ -29,6 +29,8 @@ COPY --chown=app:app shared/ /app/shared/
 
 # Código específico do Cenário A.
 COPY --chown=app:app scenario-a-monolith/app/ /app/app/
+COPY --chown=app:app scenario-a-monolith/migrations/ /app/migrations/
+COPY --chown=app:app scenario-a-monolith/alembic.ini /app/alembic.ini
 
 USER app
 
