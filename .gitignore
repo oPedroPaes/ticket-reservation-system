@@ -5,21 +5,21 @@ __pycache__/
 build/
 dist/
 
-# Virtual environments
+# Ambientes virtuais
 .venv/
 venv/
 
-# Testing and coverage
+# Testes e cobertura
 .pytest_cache/
 .coverage
 .coverage.*
 htmlcov/
 
-# Static analysis
+# Análise estática
 .mypy_cache/
 .ruff_cache/
 
-# Local configuration and secrets
+# Configurações locais e credenciais
 .env
 .env.*
 
@@ -30,9 +30,9 @@ htmlcov/
 # Logs
 *.log
 
-# Experimental results
+# Resultados experimentais brutos
 tests/results/
 
-# Operating system files
+# Arquivos do sistema operacional
 .DS_Store
 Thumbs.db
