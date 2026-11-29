@@ -55,6 +55,7 @@ async def purchase(
             created.reservation.id,
             uow_factory,
             config=config,
+            redis_inventory=redis_inventory,
         )
 
     except InvalidStateTransitionError:

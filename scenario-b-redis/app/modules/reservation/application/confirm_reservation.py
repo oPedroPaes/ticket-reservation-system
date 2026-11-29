@@ -7,8 +7,16 @@ from uuid import UUID, uuid4
 from app.modules.payment.application.process_payment import process_payment
 from app.modules.payment.domain.entities import Payment
 from app.modules.payment.domain.enums import PaymentStatus
+from app.modules.reservation.application.ports import (
+    RedisInventoryGuard,
+)
 from app.modules.reservation.application.ports.unit_of_work import (
     PurchaseUnitOfWork,
+)
+from app.modules.reservation.application.stock_compensation import (
+    AuthorizedCompensation,
+    compensate_committed_reservation,
+    prepare_stock_compensation,
 )
 from app.modules.reservation.application.transitions import (
     cancel_pending,
@@ -41,6 +49,7 @@ async def complete_payment(
     uow_factory: Callable[[], PurchaseUnitOfWork],
     *,
     config: PaymentConfig,
+    redis_inventory: RedisInventoryGuard,
 ) -> CompletePaymentResult:
     bind_context(reservation_id=reservation_id)
 
@@ -78,6 +87,8 @@ async def complete_payment(
         uow_factory,
         config=config,
     )
+
+    authorization: AuthorizedCompensation | None = None
 
     async with uow_factory() as uow:
         reservation = await uow.reservations.get_for_update(
@@ -126,6 +137,10 @@ async def complete_payment(
                 )
 
             if reason is not None:
+                await uow.stock_coordination.acquire_shared(
+                    reservation.event_id,
+                )
+
                 updated = await cancel_pending(
                     reservation,
                     reason,
@@ -139,6 +154,13 @@ async def complete_payment(
                     )
 
                 reservation = updated
+
+                authorization = await prepare_stock_compensation(
+                    reservation,
+                    uow,
+                    redis_inventory,
+                )
+
                 payment_status = PaymentStatus.REJECTED
 
             else:
@@ -179,6 +201,13 @@ async def complete_payment(
             )
 
         await uow.commit()
+
+    if authorization is not None:
+        await compensate_committed_reservation(
+            authorization,
+            uow_factory,
+            redis_inventory,
+        )
 
     return CompletePaymentResult(
         reservation=reservation,

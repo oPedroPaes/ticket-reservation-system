@@ -1,7 +1,7 @@
 # Definição dos endpoints HTTP relacionados aos pagamentos.
 
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, TypeAlias
 from uuid import UUID
 
 from fastapi import (
@@ -12,7 +12,11 @@ from fastapi import (
 )
 
 from app.config import Settings
-from app.dependencies import get_settings, get_uow_factory
+from app.dependencies import (
+    get_redis_inventory_guard,
+    get_settings,
+    get_uow_factory,
+)
 from app.infrastructure.database.unit_of_work import UnitOfWork
 from app.modules.payment.application.get_payment import (
     get_payment,
@@ -21,6 +25,9 @@ from app.modules.payment.application.get_payment import (
 from app.modules.payment.domain.exceptions import PaymentNotFoundError
 from app.modules.reservation.application.confirm_reservation import (
     complete_payment,
+)
+from app.modules.reservation.application.ports import (
+    RedisInventoryGuard,
 )
 from app.modules.reservation.domain.exceptions import (
     InvalidStateTransitionError,
@@ -45,6 +52,11 @@ AppSettings = Annotated[
     Depends(get_settings),
 ]
 
+RedisInventoryDependency: TypeAlias = Annotated[
+    RedisInventoryGuard,
+    Depends(get_redis_inventory_guard),
+]
+
 
 @router.post(
     "/payments",
@@ -57,12 +69,14 @@ async def create_payment_endpoint(
     response: Response,
     uow_factory: UowFactory,
     settings: AppSettings,
+    redis_inventory: RedisInventoryDependency,
 ) -> PaymentResponse:
     try:
         result = await complete_payment(
             payload.reservation_id,
             uow_factory,
             config=settings.payment_config(),
+            redis_inventory=redis_inventory,
         )
 
     except ReservationNotFoundError as exc:
