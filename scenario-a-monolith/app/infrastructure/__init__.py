@@ -1,0 +1,1 @@
+# Infraestrutura da aplicação: banco de dados e integrações

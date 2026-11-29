@@ -1,0 +1,1 @@
+# Módulo responsável pela emissão e consulta de ingressos.

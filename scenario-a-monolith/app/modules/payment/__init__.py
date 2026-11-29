@@ -1,0 +1,1 @@
+# Módulo responsável pelo processamento e registro dos pagamentos.

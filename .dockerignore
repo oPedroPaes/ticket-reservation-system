@@ -45,3 +45,9 @@
 # Configuração da IDE
 **/.idea/
 **/.vscode/
+
+# Documentação e credenciais locais
+**/docs/
+**/README.md
+**/*.pem
+**/*.key

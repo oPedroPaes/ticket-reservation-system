@@ -1,0 +1,4 @@
+services:
+  app:
+    env_file:
+      - ../tests/config/common.test.env
