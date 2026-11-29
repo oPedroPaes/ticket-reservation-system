@@ -30,6 +30,32 @@ class Settings(BaseSettings):
     lock_timeout_ms: int = Field(gt=0)
     statement_timeout_ms: int = Field(gt=0)
 
+    redis_url: SecretStr
+
+    redis_max_connections: int = Field(gt=0)
+
+    redis_connect_timeout_s: float = Field(
+        gt=0,
+        allow_inf_nan=False,
+    )
+
+    redis_socket_timeout_s: float = Field(
+        gt=0,
+        allow_inf_nan=False,
+    )
+
+    redis_health_check_interval_s: int = Field(ge=0)
+
+    redis_decode_responses: bool
+
+    reconciler_interval_seconds: int = Field(gt=0)
+    hold_min_age_seconds: int = Field(gt=0)
+    reconciler_confirm_cycles: int = Field(ge=2)
+
+    reserved_marker_ttl_seconds: int = Field(gt=0)
+    released_marker_ttl_seconds: int = Field(gt=0)
+    rebuilding_marker_ttl_seconds: int = Field(gt=0)
+
     idempotency_namespace: UUID
     payment_seed: str = Field(min_length=1)
     payment_approval_rate: Decimal = Field(ge=0, le=1)
@@ -61,5 +87,17 @@ class Settings(BaseSettings):
             raise ValueError("Reservation TTL must exceed payment timeout")
         if not self.db_pool_pre_ping:
             raise ValueError("DB_POOL_PRE_PING must be enabled")
+
+        redis_url = self.redis_url.get_secret_value()
+
+        if not redis_url.startswith("redis://"):
+            raise ValueError(
+                "REDIS_URL must use redis://"
+            )
+
+        if "?" in redis_url or "#" in redis_url:
+            raise ValueError(
+                "REDIS_URL must not override connection settings"
+            )
         self.payment_config()
         return self

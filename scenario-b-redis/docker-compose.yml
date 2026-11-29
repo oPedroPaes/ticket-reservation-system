@@ -1,3 +1,4 @@
+
 name: ticket-reservation-scenario-b
 
 services:
@@ -10,6 +11,7 @@ services:
     environment:
       SCENARIO: B
       DATABASE_URL: postgresql+psycopg://ticket:ticket_local@postgres:5432/ticket
+      REDIS_URL: redis://redis:6379/0
       APP_HOST: 0.0.0.0
       APP_PORT: "8000"
       UVICORN_WORKERS: "3"
@@ -20,6 +22,8 @@ services:
     memswap_limit: 10000000000
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
@@ -58,8 +62,38 @@ services:
     restart: "no"
     networks: [scenario-network]
 
+  redis:
+    image: redis:7.4.12-bookworm
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - 1200mb
+      - --maxmemory-policy
+      - noeviction
+    ports:
+      - "127.0.0.1:6380:6379"
+    volumes:
+      - redis-data:/data
+    cpus: 1
+    mem_limit: 2000000000
+    memswap_limit: 2000000000
+    healthcheck:
+      test: [CMD-SHELL, "redis-cli ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    stop_grace_period: 30s
+    restart: "no"
+    networks: [scenario-network]
+
 volumes:
   postgres-data:
+  redis-data:
 
 networks:
   scenario-network:

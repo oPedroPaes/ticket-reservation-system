@@ -13,8 +13,8 @@
 !scenario-a-monolith/**
 
 # Cenário B
-!scenario-b-monolith/
-!scenario-b-monolith/**
+!scenario-b-redis/
+!scenario-b-redis/**
 
 # Cenário C
 !scenario-c-microservices/

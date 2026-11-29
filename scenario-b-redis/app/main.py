@@ -1,3 +1,4 @@
+
 # Inicialização do FastAPI.
 
 import asyncio
@@ -12,7 +13,9 @@ from app.infrastructure.database.connection import (
     create_session_factory,
 )
 from app.infrastructure.database.unit_of_work import UnitOfWork
+from app.infrastructure.redis.connection import create_redis_client
 from app.workers.expirer import run_expirer
+
 from shared.api.exception_handlers import register_exception_handlers
 from shared.observability.logging import configure_logging
 from shared.observability.middleware import RequestContextMiddleware
@@ -30,26 +33,33 @@ def create_app(
         engine = create_engine(settings)
 
         try:
-            session_factory = create_session_factory(engine)
-
-            def uow_factory() -> UnitOfWork:
-                return UnitOfWork(session_factory, settings)
-
-            api.state.uow_factory = uow_factory
-
-            expirer_task = asyncio.create_task(
-                run_expirer(uow_factory, settings),
-                name="reservation-expirer",
-            )
+            redis_client = create_redis_client(settings)
 
             try:
-                yield
+                session_factory = create_session_factory(engine)
+
+                def uow_factory() -> UnitOfWork:
+                    return UnitOfWork(session_factory, settings)
+
+                api.state.uow_factory = uow_factory
+                api.state.redis_client = redis_client
+
+                expirer_task = asyncio.create_task(
+                    run_expirer(uow_factory, settings),
+                    name="reservation-expirer",
+                )
+
+                try:
+                    yield
+
+                finally:
+                    expirer_task.cancel()
+
+                    with suppress(asyncio.CancelledError):
+                        await expirer_task
 
             finally:
-                expirer_task.cancel()
-
-                with suppress(asyncio.CancelledError):
-                    await expirer_task
+                await redis_client.aclose()
 
         finally:
             await engine.dispose()
