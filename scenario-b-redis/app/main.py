@@ -15,6 +15,10 @@ from app.infrastructure.database.connection import (
 from app.infrastructure.database.unit_of_work import UnitOfWork
 from app.infrastructure.redis.connection import create_redis_client
 from app.workers.expirer import run_expirer
+from app.modules.reservation.infrastructure.redis_inventory_guard import (
+    RedisInventoryGuardAdapter,
+)
+from shared.redis.inventory import RedisInventory
 
 from shared.api.exception_handlers import register_exception_handlers
 from shared.observability.logging import configure_logging
@@ -36,11 +40,26 @@ def create_app(
             redis_client = create_redis_client(settings)
 
             try:
+                redis_inventory = RedisInventory(
+                    redis_client,
+                    reserved_ttl_seconds=(
+                        settings.reserved_marker_ttl_seconds
+                    ),
+                    released_ttl_seconds=(
+                        settings.released_marker_ttl_seconds
+                    ),
+                )
+
+                redis_inventory_guard = RedisInventoryGuardAdapter(
+                    redis_inventory
+                )
+
                 session_factory = create_session_factory(engine)
 
                 def uow_factory() -> UnitOfWork:
                     return UnitOfWork(session_factory, settings)
 
+                api.state.redis_inventory_guard = redis_inventory_guard
                 api.state.uow_factory = uow_factory
                 api.state.redis_client = redis_client
 

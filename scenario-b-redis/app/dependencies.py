@@ -7,7 +7,9 @@ from redis.asyncio import Redis
 
 from app.config import Settings
 from app.infrastructure.database.unit_of_work import UnitOfWork
-
+from app.modules.reservation.application.ports.redis_inventory_guard import (
+    RedisInventoryGuard,
+)
 
 def get_settings(request: Request) -> Settings:
     return request.app.state.settings
@@ -21,3 +23,9 @@ def get_uow_factory(
 
 def get_redis_client(request: Request) -> Redis:
     return request.app.state.redis_client
+
+
+def get_redis_inventory_guard(
+    request: Request,
+) -> RedisInventoryGuard:
+    return request.app.state.redis_inventory_guard

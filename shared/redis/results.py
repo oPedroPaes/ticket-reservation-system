@@ -1,0 +1,71 @@
+# Resultados das operações de estoque Redis
+
+from enum import IntEnum
+
+
+class InitializeStockResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+    STALE_GENERATION = -4
+    STOCK_RECONCILING = -2
+
+    INITIALIZED = 1
+    ALREADY_INITIALIZED = 2
+
+
+class ReserveStockResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+    STALE_GENERATION = -4
+    MARKER_CONFLICT = -3
+    STOCK_RECONCILING = -2
+    STOCK_NOT_INITIALIZED = -1
+
+    OUT_OF_STOCK = 0
+    RESERVED = 1
+    ALREADY_RESERVED = 2
+
+class FinalizeHoldResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+    STALE_GENERATION = -4
+    MARKER_CONFLICT = -3
+    STOCK_RECONCILING = -2
+    STOCK_NOT_INITIALIZED = -1
+
+    HOLD_NOT_FOUND = 0
+    FINALIZED = 1
+
+class RollbackStockResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+    STALE_GENERATION = -4
+    MARKER_CONFLICT = -3
+    STOCK_RECONCILING = -2
+    STOCK_NOT_INITIALIZED = -1
+
+    NOTHING_TO_ROLLBACK = 0
+    ROLLED_BACK = 1
+
+class AuthorizeReleaseResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+    STALE_GENERATION = -4
+    MARKER_CONFLICT = -3
+    STOCK_RECONCILING = -2
+    STOCK_NOT_INITIALIZED = -1
+
+    AUTHORIZED = 1
+    ALREADY_AUTHORIZED = 2
+
+class CompensateStockResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+    STALE_GENERATION = -4
+    MARKER_CONFLICT = -3
+    STOCK_RECONCILING = -2
+    STOCK_NOT_INITIALIZED = -1
+
+    AUTHORIZATION_NOT_FOUND = 0
+    COMPENSATED = 1
+    ALREADY_COMPENSATED = 2
