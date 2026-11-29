@@ -17,6 +17,10 @@ from app.modules.reservation.infrastructure.repositories import (
     PostgresIdempotencyRepository,
     PostgresReservationRepository,
 )
+from app.modules.payment.infrastructure.repositories import (
+    PostgresPaymentFaultRepository,
+    PostgresPaymentRepository,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +52,14 @@ class UnitOfWork:
     @property
     def reservations(self) -> PostgresReservationRepository:
         return PostgresReservationRepository(self.session)
+
+    @property
+    def payments(self) -> PostgresPaymentRepository:
+        return PostgresPaymentRepository(self.session)
+
+    @property
+    def payment_fault(self) -> PostgresPaymentFaultRepository:
+        return PostgresPaymentFaultRepository(self.session)
 
     @property
     def idempotency(self) -> PostgresIdempotencyRepository:

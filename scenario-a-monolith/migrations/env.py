@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import Settings
 from app.infrastructure.database.base import Base
-from app.modules.reservation.infrastructure import models
+from app.modules.reservation.infrastructure import models as reservation_models
+from app.modules.payment.infrastructure import models as payment_models
 
 # Importar os models ORM conforme forem implementados.
 
