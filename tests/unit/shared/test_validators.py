@@ -32,13 +32,14 @@ from shared.domain.validators import (
     MonetaryOverflowError,
     calculate_total_amount,
     validate_capacity,
+    validate_event_pricing,
     validate_price,
     validate_quantity,
 )
 
-# Constantes
 
 INTEGER_MAX = 2_147_483_647
+PURCHASE_MAX = 100
 
 MONEY_MAX = Decimal("9999999999.99")
 MONEY_MAX_CENTS = 999_999_999_999
@@ -88,10 +89,10 @@ INTEGER_VALIDATORS = [
 ]
 
 
-@pytest.mark.parametrize("validator", INTEGER_VALIDATORS)
 @pytest.mark.parametrize(
-    "value",
-    [1, 2, 10, 1_000, 65_535, 2_147_483_646, INTEGER_MAX],
+    "validator,value",
+    [(validate_quantity, value) for value in (1, 2, 10, 99, 100)]
+    + [(validate_capacity, value) for value in (1, 2, 10, 100, 1_000, 65_535, 2_147_483_646, INTEGER_MAX)],
 )
 def test_integer_validators_accept_valid_values(validator, value):
     assert validator(value) is None
@@ -327,10 +328,10 @@ def test_validate_price_does_not_mutate_or_round_its_input():
     [
         ("0", 1, "0.00"),
         ("0.00", 1, "0.00"),
-        ("0.00", INTEGER_MAX, "0.00"),
+        ("0.00", 100, "0.00"),
         ("0.01", 1, "0.01"),
         ("0.01", 3, "0.03"),
-        ("0.01", INTEGER_MAX, "21474836.47"),
+        ("0.01", 100, "1.00"),
         ("0.10", 3, "0.30"),
         ("0.1", 3, "0.30"),
         ("1", 1, "1.00"),
@@ -341,7 +342,7 @@ def test_validate_price_does_not_mutate_or_round_its_input():
         ("150.00", 2, "300.00"),
         ("150", 2, "300.00"),
         ("19.99", 7, "139.93"),
-        ("4.65", INTEGER_MAX, "9985798958.55"),
+        ("99999999.99", 100, "9999999999.00"),
         ("1.2300", 2, "2.46"),
         ("1E+2", 3, "300.00"),
         ("999999999999E-2", 1, "9999999999.99"),
@@ -362,8 +363,8 @@ def test_calculate_total_amount_is_exact(price, quantity, expected):
         ("4999999999.99", 2, "9999999999.98"),
         ("3333333333.33", 3, "9999999999.99"),
         ("2499999999.99", 4, "9999999999.96"),
-        ("9999.99", 1_000_001, "9999999999.99"),
-        ("4.65", INTEGER_MAX, "9985798958.55"),
+        ("101010101.01", 99, "9999999999.99"),
+        ("99999999.99", 100, "9999999999.00"),
     ],
 )
 def test_calculate_total_amount_at_the_monetary_limit(
@@ -379,13 +380,13 @@ def test_calculate_total_amount_at_the_monetary_limit(
     "price,quantity",
     [
         ("9999999999.99", 2),
-        ("9999999999.99", INTEGER_MAX),
+        ("9999999999.99", 100),
         ("5000000000.00", 2),
         ("3333333333.34", 3),
         ("3333333333.33", 4),
-        ("4.66", INTEGER_MAX),
-        ("9999.99", 1_000_002),
-        ("10000.00", 1_000_000),
+        ("100000000.00", 100),
+        ("101010101.02", 99),
+        ("200000000.00", 51),
         ("1000000000.00", 11),
     ],
 )
@@ -400,7 +401,7 @@ def test_calculate_total_amount_rejects_total_above_limit(price, quantity):
         ("9999999999.99", 2),
         ("5000000000.00", 2),
         ("3333333333.34", 3),
-        ("4.66", INTEGER_MAX),
+        ("100000000.00", 100),
         ("1000000000.00", 11),
     ],
 )
@@ -437,7 +438,7 @@ def test_calculate_total_amount_propagates_price_overflow_class():
 
 @pytest.mark.parametrize(
     "quantity",
-    [0, -1, INTEGER_MAX + 1, 2**100, True, False, 1.0, 1.5, "1", None],
+    [0, -1, 101, INTEGER_MAX, INTEGER_MAX + 1, 2**100, True, False, 1.0, 1.5, "1", None],
 )
 def test_calculate_total_amount_propagates_quantity_errors(quantity):
     with pytest.raises(DomainValidationError):
@@ -478,7 +479,7 @@ def test_calculate_total_amount_returns_exactly_two_decimal_places(
         Decimal("-0E-30"),
     ],
 )
-@pytest.mark.parametrize("quantity", [1, 7, INTEGER_MAX])
+@pytest.mark.parametrize("quantity", [1, 7, 100])
 def test_calculate_total_amount_normalizes_negative_zero(price, quantity):
     total = calculate_total_amount(price, quantity)
 
@@ -501,10 +502,10 @@ def test_calculate_total_amount_matches_integer_oracle_on_random_samples():
         quantity = rng.choice(
             [
                 rng.randint(1, 10),
-                rng.randint(1, 100_000),
-                rng.randint(1, INTEGER_MAX),
-                max(1, min(INTEGER_MAX, MONEY_MAX_CENTS // max(cents, 1))),
-                max(1, min(INTEGER_MAX, MONEY_MAX_CENTS // max(cents, 1) + 1)),
+                rng.randint(1, 99),
+                rng.randint(1, PURCHASE_MAX),
+                max(1, min(PURCHASE_MAX, MONEY_MAX_CENTS // max(cents, 1))),
+                max(1, min(PURCHASE_MAX, MONEY_MAX_CENTS // max(cents, 1) + 1)),
             ]
         )
         price = cents_to_decimal(cents)
@@ -539,8 +540,8 @@ CONTEXT_CASES = [
     ("0.10", 3, "0.30"),
     ("33.33", 3, "99.99"),
     ("150.00", 2, "300.00"),
-    ("4.65", INTEGER_MAX, "9985798958.55"),
-    ("0.01", INTEGER_MAX, "21474836.47"),
+    ("99999999.99", 100, "9999999999.00"),
+    ("0.01", 100, "1.00"),
     ("3333333333.33", 3, "9999999999.99"),
     ("9999999999.99", 1, "9999999999.99"),
     ("1.2300", 2, "2.46"),
@@ -651,8 +652,6 @@ def test_validators_do_not_depend_on_decimal_default_context(monkeypatch):
         validate_price(Decimal("0.001"))
 
 
-# Exceções
-
 def test_exception_hierarchy():
     assert issubclass(DomainValidationError, ValueError)
     assert issubclass(MonetaryOverflowError, DomainValidationError)
@@ -703,8 +702,6 @@ def test_raised_errors_carry_a_non_empty_message(call):
 
     assert str(exc_info.value).strip()
 
-
-# Compatibilidade de limites entre domínio e schemas HTTP
 
 VALID_EVENT = {
     "name": "Festival",
@@ -757,6 +754,8 @@ def domain_accepts(validator, value):
 
 def test_domain_constants_match_the_reference_limits():
     assert validators.MAX_INTEGER == INTEGER_MAX
+    assert validators.MAX_CAPACITY == INTEGER_MAX
+    assert validators.MAX_PURCHASE_QUANTITY == PURCHASE_MAX
     assert validators.MAX_MONETARY_AMOUNT == MONEY_MAX
     assert validators.MONETARY_SCALE == 2
     assert validators.MONETARY_QUANTUM == Decimal("0.01")
@@ -766,6 +765,8 @@ def test_domain_constants_match_the_http_schema_constants():
     from shared.api import schemas
 
     assert validators.MAX_INTEGER == schemas.MAX_INTEGER
+    assert validators.MAX_CAPACITY == schemas.MAX_CAPACITY
+    assert validators.MAX_PURCHASE_QUANTITY == schemas.MAX_PURCHASE_QUANTITY
 
 
 @pytest.mark.parametrize(
@@ -775,6 +776,9 @@ def test_domain_constants_match_the_http_schema_constants():
         0,
         1,
         2,
+        99,
+        100,
+        101,
         1_000,
         INTEGER_MAX - 1,
         INTEGER_MAX,
@@ -835,3 +839,59 @@ def test_the_largest_accepted_price_is_the_same_in_both_layers():
 
     assert domain_accepts(validate_price, just_above) is False
     assert schema_accepts_price("10000000000.00") is False
+
+
+@pytest.mark.parametrize("quantity", [101, 102, 1000, INTEGER_MAX])
+def test_quantity_above_purchase_limit(quantity):
+    with pytest.raises(DomainValidationError) as exc_info:
+        validate_quantity(quantity)
+    assert not isinstance(exc_info.value, MonetaryOverflowError)
+
+
+@pytest.mark.parametrize("capacity,price", [
+    (1, "9999999999.99"),
+    (3, "3333333333.33"),
+    (99, "101010101.01"),
+    (100, "99999999.99"),
+    (101, "99999999.99"),
+    (INTEGER_MAX, "99999999.99"),
+    (INTEGER_MAX, "0.00"),
+])
+def test_event_pricing_accepts_valid_combinations(capacity, price):
+    assert validate_event_pricing(capacity, Decimal(price)) is None
+
+
+@pytest.mark.parametrize("capacity,price", [
+    (2, "5000000000.00"),
+    (3, "3333333333.34"),
+    (99, "101010101.02"),
+    (100, "100000000.00"),
+    (101, "100000000.00"),
+])
+def test_event_pricing_rejects_monetary_overflow(capacity, price):
+    with pytest.raises(MonetaryOverflowError):
+        validate_event_pricing(capacity, Decimal(price))
+
+
+@pytest.mark.parametrize("capacity", [0, -1, True, 1.0, "1", INTEGER_MAX + 1])
+def test_event_pricing_rejects_invalid_capacity(capacity):
+    with pytest.raises(DomainValidationError):
+        validate_event_pricing(capacity, Decimal("0.00"))
+
+
+@pytest.mark.parametrize("price", [Decimal("NaN"), Decimal("Infinity"), Decimal("-0.01"), Decimal("0.001"), "1.00"])
+def test_event_pricing_rejects_invalid_price(price):
+    with pytest.raises(DomainValidationError):
+        validate_event_pricing(1, price)
+
+
+@pytest.mark.parametrize("settings", HOSTILE_CONTEXTS.values(), ids=HOSTILE_CONTEXTS)
+def test_event_pricing_preserves_decimal_context(settings):
+    context = Context(**settings)
+    setcontext(context)
+    before = context_snapshot(context)
+    validate_event_pricing(101, Decimal("99999999.99"))
+    with pytest.raises(MonetaryOverflowError):
+        validate_event_pricing(101, Decimal("100000000.00"))
+    assert getcontext() is context
+    assert context_snapshot(context) == before

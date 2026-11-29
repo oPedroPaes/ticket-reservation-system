@@ -11,6 +11,8 @@ from typing import Final
 
 
 MAX_INTEGER: Final[int] = 2_147_483_647
+MAX_CAPACITY: Final[int] = MAX_INTEGER
+MAX_PURCHASE_QUANTITY: Final[int] = 100
 
 MAX_MONETARY_AMOUNT: Final[Decimal] = Decimal(
     "9999999999.99"
@@ -48,6 +50,7 @@ class MonetaryOverflowError(DomainValidationError):
 def _validate_positive_integer(
     value: int,
     field_name: str,
+    maximum: int,
 ) -> None:
     if isinstance(value, bool) or not isinstance(value, int):
         raise DomainValidationError(
@@ -59,21 +62,26 @@ def _validate_positive_integer(
             f"{field_name} must be greater than zero."
         )
 
-    if value > MAX_INTEGER:
+    if value > maximum:
         raise DomainValidationError(
-            f"{field_name} must not exceed {MAX_INTEGER}."
+            f"{field_name} must not exceed {maximum}."
         )
 
 
 def validate_quantity(quantity: int) -> None:
-    """Validate the requested ticket quantity."""
-    _validate_positive_integer(quantity, "Quantity")
+    _validate_positive_integer(
+        quantity,
+        "Quantity",
+        MAX_PURCHASE_QUANTITY,
+    )
 
 
 def validate_capacity(capacity: int) -> None:
-    """Validate the total capacity of an event."""
-    _validate_positive_integer(capacity, "Capacity")
-
+    _validate_positive_integer(
+        capacity,
+        "Capacity",
+        MAX_CAPACITY,
+    )
 
 def validate_price(price: Decimal) -> None:
     """Validate a non-negative monetary amount."""
@@ -129,3 +137,14 @@ def calculate_total_amount(
             return Decimal("0.00")
 
         return total_amount.quantize(MONETARY_QUANTUM)
+
+def validate_event_pricing(
+    capacity: int,
+    price: Decimal,
+) -> None:
+    validate_capacity(capacity)
+
+    calculate_total_amount(
+        price,
+        min(capacity, MAX_PURCHASE_QUANTITY),
+    )

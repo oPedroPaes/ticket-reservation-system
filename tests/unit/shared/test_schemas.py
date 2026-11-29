@@ -29,7 +29,6 @@ from shared.api.schemas import (
     TicketStatus,
 )
 
-# Constantes
 
 EVENT_ID = UUID(
     "e175663b-321a-45e2-8b32-fdbbc4271794"
@@ -57,7 +56,6 @@ EXPIRES_AT = datetime(
     tzinfo=timezone.utc,
 )
 
-# Fixtures
 @pytest.fixture
 def event_payload():
     return {
@@ -131,7 +129,6 @@ def ticket_response_payload():
         "created_at": CREATED_AT,
     }
 
-# Testes de eventos
 
 def test_event_create_valid(event_payload):
     event = EventCreate.model_validate(event_payload)
@@ -266,7 +263,6 @@ def test_event_create_rejects_extra_fields(
         "extra_forbidden"
     )
 
-# Testes de valores monetários
 
 @pytest.mark.parametrize(
     "price,expected",
@@ -285,6 +281,7 @@ def test_event_create_accepts_valid_price(
     price,
     expected,
 ):
+    event_payload["capacity"] = 1
     event_payload["price"] = price
 
     event = EventCreate.model_validate(event_payload)
@@ -331,7 +328,6 @@ def test_event_create_rejects_invalid_price(
         "price",
     )
 
-# Testes de datas
 
 @pytest.mark.parametrize(
     "event_date",
@@ -401,7 +397,6 @@ def test_event_create_accepts_fractional_seconds(
 
     assert event.event_date.microsecond == 123456
 
-# Testes de respostas de eventos
 
 def test_event_response_serialization(
     event_response_payload,
@@ -460,7 +455,6 @@ def test_event_response_from_attributes(
     assert event.price == Decimal("150.00")
     assert event.capacity == 1000
 
-# Testes de paginação
 
 def test_pagination_default_values():
     pagination = PaginationParams()
@@ -549,7 +543,6 @@ def test_event_list_response_accepts_empty_list():
         "offset": 0,
     }
 
-# Testes de reservas e compras
 
 @pytest.mark.parametrize(
     "schema",
@@ -586,6 +579,8 @@ def test_reservation_and_purchase_create_valid(
         True,
         False,
         None,
+        101,
+        MAX_INTEGER,
         MAX_INTEGER + 1,
     ],
 )
@@ -782,7 +777,6 @@ def test_reservation_response_rejects_unknown_status(
             reservation_response_payload
         )
 
-# Testes de pagamentos
 
 def test_payment_create_valid():
     payment = PaymentCreate.model_validate({
@@ -887,7 +881,6 @@ def test_payment_response_rejects_invalid_amount(
             payment_response_payload
         )
 
-# Testes de ingressos
 
 def test_ticket_response_serialization(
     ticket_response_payload,
@@ -964,7 +957,7 @@ def test_ticket_rejects_invalid_validation_code(
 
 @pytest.mark.parametrize(
     "sequence_number",
-    [0, -1, 1.0, 1.5, "1", True, None],
+    [0, -1, 1.0, 1.5, "1", True, None, 101, MAX_INTEGER],
 )
 def test_ticket_rejects_invalid_sequence_number(
     ticket_response_payload,
@@ -990,7 +983,6 @@ def test_ticket_rejects_cancelled_status(
             ticket_response_payload
         )
 
-# Testes da interface de testes
 
 @pytest.mark.parametrize(
     "mode",
@@ -1055,7 +1047,6 @@ def test_health_response_rejects_unknown_status():
             "status": "unknown",
         })
 
-# Testes de geração do JSON Schema
 
 @pytest.mark.parametrize(
     "schema",
@@ -1143,3 +1134,51 @@ def test_normalize_utc_accepts_valid_boundaries(value: str):
 
     assert result == parsed
     assert result.tzinfo == timezone.utc
+
+@pytest.mark.parametrize("capacity,price", [
+    (1, "9999999999.99"),
+    (3, "3333333333.33"),
+    (99, "101010101.01"),
+    (100, "99999999.99"),
+    (101, "99999999.99"),
+    (MAX_INTEGER, "99999999.99"),
+    (MAX_INTEGER, "0.00"),
+])
+def test_event_create_accepts_valid_pricing(event_payload, capacity, price):
+    event = EventCreate.model_validate({**event_payload, "capacity": capacity, "price": price})
+    assert event.capacity == capacity
+    assert event.price == Decimal(price)
+
+
+@pytest.mark.parametrize("capacity,price", [
+    (2, "5000000000.00"),
+    (3, "3333333333.34"),
+    (99, "101010101.02"),
+    (100, "100000000.00"),
+    (101, "100000000.00"),
+])
+def test_event_create_rejects_invalid_pricing(event_payload, capacity, price):
+    with pytest.raises(ValidationError):
+        EventCreate.model_validate({**event_payload, "capacity": capacity, "price": price})
+
+
+@pytest.mark.parametrize("schema", [ReservationCreate, PurchaseCreate])
+@pytest.mark.parametrize("quantity", [1, 99, 100])
+def test_purchase_quantity_boundaries(schema, reservation_payload, quantity):
+    assert schema.model_validate({**reservation_payload, "quantity": quantity}).quantity == quantity
+
+
+@pytest.mark.parametrize("quantity", [1, 100])
+def test_reservation_response_accepts_quantity_boundaries(reservation_response_payload, quantity):
+    assert ReservationResponse.model_validate({**reservation_response_payload, "quantity": quantity}).quantity == quantity
+
+
+@pytest.mark.parametrize("quantity", [0, 101, MAX_INTEGER])
+def test_reservation_response_rejects_invalid_quantity(reservation_response_payload, quantity):
+    with pytest.raises(ValidationError):
+        ReservationResponse.model_validate({**reservation_response_payload, "quantity": quantity})
+
+
+@pytest.mark.parametrize("sequence_number", [1, 100])
+def test_ticket_accepts_sequence_boundaries(ticket_response_payload, sequence_number):
+    assert TicketResponse.model_validate({**ticket_response_payload, "sequence_number": sequence_number}).sequence_number == sequence_number

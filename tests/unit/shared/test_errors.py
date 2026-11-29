@@ -25,9 +25,8 @@ from shared.api.exception_handlers import (
     register_exception_handlers,
 )
 
-from shared.api.schemas import PurchaseCreate
+from shared.api.schemas import EventCreate, PurchaseCreate, ReservationCreate
 
-# Constantes e referências esperadas
 
 REQUEST_ID = "test-request-001"
 
@@ -67,9 +66,6 @@ EXPECTED_REASONS = {
     "STOCK_RECONCILING",
 }
 
-# Testes unitários
-
-# Testes dos códigos públicos
 
 @pytest.mark.parametrize(
     "code,expected_status",
@@ -109,7 +105,6 @@ def test_error_reasons_match_contract():
         reason.value for reason in ErrorReason
     } == EXPECTED_REASONS
 
-# Testes do envelope de erro
 
 def test_error_response_without_reason():
     response = ErrorResponse(
@@ -238,7 +233,6 @@ def test_error_response_requires_fields(field):
     with pytest.raises(ValidationError):
         ErrorResponse.model_validate(payload)
 
-# Testes da classe APIError
 
 @pytest.mark.parametrize(
     "code,expected_status",
@@ -340,9 +334,6 @@ def test_api_error_to_response_with_reason():
         "request_id": REQUEST_ID,
     }
 
-# Fixtures
-
-# Testes dos Exception Handlers
 
 @pytest.fixture
 def app():
@@ -373,6 +364,14 @@ def app():
             ),
         ],
     ):
+        return payload
+
+    @application.post("/test/events")
+    async def create_event(payload: EventCreate):
+        return payload
+
+    @application.post("/test/reservations")
+    async def create_reservation(payload: ReservationCreate):
         return payload
 
     @application.get("/test/unexpected")
@@ -419,9 +418,6 @@ def client(app):
     ) as test_client:
         yield test_client
 
-# Testes de integração
-
-# Função auxiliar
 
 def assert_error_response(
     response,
@@ -460,8 +456,6 @@ def assert_error_response(
     if request_id is not None:
         assert body["request_id"] == request_id
 
-
-# Testes de exceções conhecidas
 
 @pytest.mark.parametrize(
     "code,expected_status",
@@ -514,7 +508,6 @@ def test_service_unavailable_handler(
         request_id=REQUEST_ID,
     )
 
-# Testes de validação de requisições
 
 def test_valid_purchase_request(client):
     response = client.post(
@@ -545,6 +538,7 @@ def test_valid_purchase_request(client):
         "2",
         True,
         None,
+        101,
     ],
 )
 def test_validation_handler_rejects_invalid_quantity(
@@ -691,7 +685,6 @@ def test_validation_handler_does_not_expose_input(
 
     assert SENSITIVE_INFORMATION not in response.text
 
-# Testes de Request ID
 
 @pytest.mark.parametrize(
     "request_id",
@@ -831,7 +824,6 @@ def test_request_id_is_cached_in_request_state():
 
     assert UUID(first).version == 4
 
-# Testes de erros inesperados
 
 def test_unexpected_error_handler(client):
     response = client.get(
@@ -916,7 +908,6 @@ def test_invalid_response_is_internal_error(
     assert "invalid-uuid" not in response.text
     assert "ResponseValidationError" not in response.text
 
-# Testes de erros HTTP do framework
 
 def test_route_not_found_handler(client):
     response = client.get(
@@ -1035,3 +1026,33 @@ def test_http_exception_preserves_allowed_headers(
     assert "X-Internal-Info" not in response.headers
 
     assert SENSITIVE_INFORMATION not in response.text
+
+
+@pytest.mark.parametrize("path", ["/test/purchase", "/test/reservations"])
+@pytest.mark.parametrize("quantity", [1, 100])
+def test_http_accepts_quantity_boundaries(client, path, quantity):
+    response = client.post(path, json={"event_id": EVENT_ID, "quantity": quantity}, headers={"Idempotency-Key": "test-key-001"})
+    assert response.status_code == 200
+    assert response.json()["quantity"] == quantity
+
+
+def test_http_rejects_reservation_above_purchase_limit(client):
+    response = client.post("/test/reservations", json={"event_id": EVENT_ID, "quantity": 101}, headers={"X-Request-Id": REQUEST_ID})
+    assert_error_response(response, status_code=422, code=ErrorCode.VALIDATION_ERROR, request_id=REQUEST_ID)
+
+
+@pytest.mark.parametrize("capacity,price,status", [
+    (1, "9999999999.99", 200),
+    (101, "99999999.99", 200),
+    (2, "5000000000.00", 422),
+    (100, "100000000.00", 422),
+    (2147483648, "0.00", 422),
+])
+def test_http_event_pricing(client, capacity, price, status):
+    response = client.post("/test/events", json={"name": "Festival", "description": "Evento de teste", "event_date": "2027-06-15T20:00:00Z", "capacity": capacity, "price": price}, headers={"X-Request-Id": REQUEST_ID})
+    if status == 422:
+        assert_error_response(response, status_code=422, code=ErrorCode.VALIDATION_ERROR, request_id=REQUEST_ID)
+    else:
+        assert response.status_code == 200
+        assert response.json()["capacity"] == capacity
+        assert response.json()["price"] == price
