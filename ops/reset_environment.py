@@ -1,0 +1,162 @@
+# Restaura o estado inicial do ambiente experimental.
+
+import argparse
+import subprocess
+import sys
+
+from ops.common import compose_command, run_command
+
+
+RESET_SQL = """
+BEGIN;
+
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '30s';
+
+TRUNCATE TABLE
+    tickets,
+    payments,
+    idempotency_keys,
+    reservations,
+    events,
+    test_payment_fault;
+
+INSERT INTO test_payment_fault (id, mode)
+VALUES (1, 'normal');
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM events)
+        OR EXISTS (SELECT 1 FROM reservations)
+        OR EXISTS (SELECT 1 FROM idempotency_keys)
+        OR EXISTS (SELECT 1 FROM payments)
+        OR EXISTS (SELECT 1 FROM tickets)
+    THEN
+        RAISE EXCEPTION 'Business tables are not empty';
+    END IF;
+
+    IF (
+        SELECT COUNT(*)
+        FROM test_payment_fault
+    ) <> 1
+    OR NOT EXISTS (
+        SELECT 1
+        FROM test_payment_fault
+        WHERE id = 1 AND mode = 'normal'
+    )
+    THEN
+        RAISE EXCEPTION 'Invalid payment fault state';
+    END IF;
+END
+$$;
+
+COMMIT;
+"""
+
+
+def reset_environment(scenario: str) -> None:
+    compose = compose_command(scenario)
+
+    run_command([
+        *compose,
+        "config",
+        "--quiet",
+    ])
+
+    run_command([
+        *compose,
+        "exec",
+        "-T",
+        "postgres",
+        "psql",
+        "-X",
+        "-U",
+        "ticket",
+        "-d",
+        "ticket",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-c",
+        "SELECT 1;",
+    ])
+
+    print("Stopping application...", flush=True)
+
+    run_command([
+        *compose,
+        "stop",
+        "app",
+    ])
+
+    try:
+        print("Resetting database...", flush=True)
+
+        run_command(
+            [
+                *compose,
+                "exec",
+                "-T",
+                "postgres",
+                "psql",
+                "-X",
+                "-U",
+                "ticket",
+                "-d",
+                "ticket",
+                "-v",
+                "ON_ERROR_STOP=1",
+            ],
+            input_text=RESET_SQL,
+        )
+
+    except (OSError, subprocess.CalledProcessError):
+        print(
+            "Reset failed. Application remains stopped.",
+            file=sys.stderr,
+        )
+
+        raise
+
+    print("Starting application...", flush=True)
+
+    run_command([
+        *compose,
+        "up",
+        "-d",
+        "--no-deps",
+        "--wait",
+        "app",
+    ])
+
+    print(f"Scenario {scenario} reset completed.")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Reset an experimental environment.",
+    )
+
+    parser.add_argument(
+        "--scenario",
+        required=True,
+        choices=["A"],
+    )
+
+    args = parser.parse_args()
+
+    try:
+        reset_environment(args.scenario)
+
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(
+            f"Environment reset failed: {exc}",
+            file=sys.stderr,
+        )
+
+        return 1
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
