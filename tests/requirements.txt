@@ -3,3 +3,5 @@ pytest-asyncio
 httpx
 fastapi
 pydantic
+PyYAML
+python-dotenv
