@@ -41,3 +41,5 @@ def reconcile_observation_key(event_id: UUID) -> str:
 RECONCILER_CYCLE_KEY = "reconciler:cycle"
 
 RECONCILER_SEQUENCE_KEY = "reconciler:sequence"
+
+RECONCILER_NEXT_CYCLE_KEY = "reconciler:next_cycle_at"

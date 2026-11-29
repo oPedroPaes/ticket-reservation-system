@@ -15,6 +15,7 @@ from fastapi import (
 from app.config import Settings
 from app.dependencies import (
     get_redis_inventory_guard,
+    get_stock_reconciler,
     get_settings,
     get_uow_factory,
 )
@@ -52,6 +53,9 @@ from app.modules.reservation.presentation.idempotency import (
     get_idempotency_key,
 )
 from shared.api.errors import APIError, ErrorCode
+from app.modules.reservation.application.ports.stock_rebuilder import (
+    StockRebuilder,
+)
 from shared.api.schemas import (
     EventCreate,
     EventListResponse,
@@ -83,6 +87,12 @@ IdempotencyKey = Annotated[
 RedisInventoryDependency: TypeAlias = Annotated[
     RedisInventoryGuard,
     Depends(get_redis_inventory_guard),
+]
+
+
+StockRebuilderDependency: TypeAlias = Annotated[
+    StockRebuilder,
+    Depends(get_stock_reconciler),
 ]
 
 
@@ -190,6 +200,7 @@ async def create_reservation_endpoint(
     uow_factory: UowFactory,
     settings: AppSettings,
     redis_inventory: RedisInventoryDependency,
+    stock_rebuilder: StockRebuilderDependency,
 ) -> ReservationResponse:
     try:
         result = await create_reservation(
@@ -201,6 +212,7 @@ async def create_reservation_endpoint(
             uow_factory,
             ttl_seconds=settings.reservation_ttl_seconds,
             redis_inventory=redis_inventory,
+            stock_rebuilder=stock_rebuilder,
         )
 
     except EventNotFoundError as exc:
@@ -284,6 +296,7 @@ async def purchase_endpoint(
     uow_factory: UowFactory,
     settings: AppSettings,
     redis_inventory: RedisInventoryDependency,
+    stock_rebuilder: StockRebuilderDependency,
 ) -> ReservationResponse:
     try:
         result = await purchase(
@@ -296,6 +309,7 @@ async def purchase_endpoint(
             ttl_seconds=settings.reservation_ttl_seconds,
             config=settings.payment_config(),
             redis_inventory=redis_inventory,
+            stock_rebuilder=stock_rebuilder,
         )
 
     except EventNotFoundError as exc:

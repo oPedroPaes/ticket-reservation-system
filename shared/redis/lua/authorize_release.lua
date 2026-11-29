@@ -309,12 +309,42 @@ local authorization = redis.call(
 )
 
 
+local replace_stale_authorization = false
+
 if authorization then
     if authorization == expected_authorization then
         return ALREADY_AUTHORIZED
     end
 
-    return MARKER_CONFLICT
+    local old_event,
+        old_quantity,
+        old_hash,
+        old_token,
+        old_generation = string.match(
+            authorization,
+            "^([^:]+):([^:]+):([^:]+):([^:]+):([^:]+)$"
+        )
+
+    if not valid_uuid(old_event)
+        or not parse_integer(
+            old_quantity, 1, MAX_QUANTITY
+        )
+        or not valid_hex(old_hash, 64)
+        or not valid_uuid(old_token)
+        or not valid_uuid(old_generation)
+    then
+        return INCONSISTENT_STATE
+    end
+
+    if old_event ~= event_id
+        or tonumber(old_quantity) ~= quantity
+        or old_hash ~= request_hash
+        or old_generation == generation
+    then
+        return MARKER_CONFLICT
+    end
+
+    replace_stale_authorization = true
 end
 
 
@@ -335,6 +365,10 @@ redis.call(
     "1"
 )
 
+
+if replace_stale_authorization then
+    redis.call("DEL", release_pending_key)
+end
 
 local created = redis.call(
     "SET",

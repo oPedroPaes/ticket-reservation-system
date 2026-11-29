@@ -17,6 +17,7 @@ from shared.redis.results import (
     CompensateStockResult,
     FinalizeHoldResult,
     InitializeStockResult,
+    InspectStockResult,
     ReserveStockResult,
     RollbackStockResult,
 )
@@ -146,6 +147,22 @@ class RedisInventoryGuardAdapter:
         return await self._execute(
             self._inventory.compensate(
                 attempt,
+                capacity=capacity,
+            )
+        )
+
+    async def inspect_stock(
+        self,
+        event_id: UUID,
+        *,
+        capacity: int,
+    ) -> tuple[
+        InspectStockResult,
+        StockGeneration | None,
+    ]:
+        return await self._execute(
+            self._inventory.inspect_stock(
+                event_id,
                 capacity=capacity,
             )
         )

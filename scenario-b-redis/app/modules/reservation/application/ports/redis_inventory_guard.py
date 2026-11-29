@@ -8,6 +8,7 @@ from shared.redis.results import (
     CompensateStockResult,
     FinalizeHoldResult,
     InitializeStockResult,
+    InspectStockResult,
     ReserveStockResult,
     RollbackStockResult,
 )
@@ -70,4 +71,15 @@ class RedisInventoryGuard(Protocol):
         *,
         capacity: int,
     ) -> CompensateStockResult:
+        ...
+
+    async def inspect_stock(
+        self,
+        event_id: UUID,
+        *,
+        capacity: int,
+    ) -> tuple[
+        InspectStockResult,
+        StockGeneration | None,
+    ]:
         ...

@@ -21,6 +21,12 @@ class ScriptName(str, Enum):
     FINALIZE_HOLD = "finalize_hold.lua"
     AUTHORIZE_RELEASE = "authorize_release.lua"
     RELEASE_STOCK = "release_stock.lua"
+    ACQUIRE_LEASE = "acquire_lease.lua"
+    RELEASE_LEASE = "release_lease.lua"
+    READ_STOCK_SNAPSHOT = "read_stock_snapshot.lua"
+    RECONCILE_STOCK = "reconcile_stock.lua"
+    CLAIM_CYCLE_WINDOW = "claim_cycle_window.lua"
+    INSPECT_STOCK = "inspect_stock.lua"
 
 
 class ScriptProtocolError(RuntimeError):
@@ -75,14 +81,13 @@ class LuaScriptExecutor:
         for script in ScriptName:
             await self.load(script)
 
-    async def execute(
+    async def execute_raw(
         self,
         script: ScriptName,
         *,
         keys: tuple[str, ...],
         args: tuple[str | int, ...],
-        result_type: type[ResultT],
-    ) -> ResultT:
+    ) -> object:
         digest = self._digests[script]
 
         try:
@@ -106,6 +111,22 @@ class LuaScriptExecutor:
                     *args,
                 )
             )
+
+        return response
+
+    async def execute(
+        self,
+        script: ScriptName,
+        *,
+        keys: tuple[str, ...],
+        args: tuple[str | int, ...],
+        result_type: type[ResultT],
+    ) -> ResultT:
+        response = await self.execute_raw(
+            script,
+            keys=keys,
+            args=args,
+        )
 
         if type(response) is not int:
             raise ScriptProtocolError(

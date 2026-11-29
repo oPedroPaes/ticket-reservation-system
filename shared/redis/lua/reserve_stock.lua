@@ -278,6 +278,7 @@ end
 -- Verificar marcador de reserva existente.
 
 local marker = redis.call("GET", reserved_key)
+local replace_stale_marker = false
 
 if marker then
     local marker_event,
@@ -309,11 +310,25 @@ if marker then
         return MARKER_CONFLICT
     end
 
-    if marker_generation ~= generation then
-        return STALE_GENERATION
+    if marker_generation == generation then
+        return ALREADY_RESERVED
     end
 
-    return ALREADY_RESERVED
+    local previous_hold = table.concat({
+        reservation_id,
+        marker_quantity,
+        marker_hash,
+        marker_owner,
+        marker_generation
+    }, ":")
+
+    if redis.call(
+        "ZSCORE", holds_key, previous_hold
+    ) then
+        return STOCK_RECONCILING
+    end
+
+    replace_stale_marker = true
 end
 
 
@@ -377,6 +392,10 @@ redis.call(
     "1"
 )
 
+
+if replace_stale_marker then
+    redis.call("DEL", reserved_key)
+end
 
 local marker_created = redis.call(
     "SET",

@@ -2,6 +2,10 @@
 
 from collections.abc import Callable
 
+from app.modules.reservation.application.ports.stock_rebuilder import (
+    StockRebuilder,
+)
+
 from app.modules.reservation.application.confirm_reservation import (
     complete_payment,
 )
@@ -35,6 +39,7 @@ async def purchase(
     ttl_seconds: int,
     config: PaymentConfig,
     redis_inventory: RedisInventoryGuard,
+    stock_rebuilder: StockRebuilder | None = None,
 ) -> CreateReservationResult:
     bind_context(event_id=data.event_id)
 
@@ -43,6 +48,7 @@ async def purchase(
         uow_factory,
         ttl_seconds=ttl_seconds,
         redis_inventory=redis_inventory,
+        stock_rebuilder=stock_rebuilder,
     )
 
     bind_context(reservation_id=created.reservation.id)

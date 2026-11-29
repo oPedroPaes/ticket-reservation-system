@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from app.modules.reservation.application.dto import CreateEventData
 from app.modules.reservation.application.ports import (
-    EventUnitOfWork,
+    ReservationUnitOfWork,
     RedisInventoryGuard,
 )
 from app.modules.reservation.domain.entities import Event
@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 async def create_event(
     data: CreateEventData,
-    uow_factory: Callable[[], EventUnitOfWork],
+    uow_factory: Callable[[], ReservationUnitOfWork],
     *,
     redis_inventory: RedisInventoryGuard,
 ) -> Event:
@@ -42,10 +42,35 @@ async def create_event(
     # O PostgreSQL já confirmou a criação do evento.
     # A inicialização Redis não participa da transação SQL.
     try:
-        result = await redis_inventory.initialize(
-            event_id=event.id,
-            capacity=event.capacity,
-        )
+        async with uow_factory() as uow:
+            await uow.stock_coordination.acquire_shared(
+                event.id
+            )
+
+            current = await uow.events.get_by_id(
+                event.id
+            )
+
+            if current is None:
+                raise RuntimeError(
+                    "Committed event no longer exists."
+                )
+
+            # A inicializacao por capacidade so e segura
+            # para um evento ainda sem estoque comprometido.
+            # Nos demais casos, delegar ao reconciliador.
+            if current.available_quantity != current.capacity:
+                logger.warning(
+                    "Event stock initialization deferred to reconciler",
+                    extra={"event_id": str(event.id)},
+                )
+
+                return event
+
+            result = await redis_inventory.initialize(
+                event_id=event.id,
+                capacity=current.capacity,
+            )
 
     except Exception:
         logger.exception(

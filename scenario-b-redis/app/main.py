@@ -15,6 +15,18 @@ from app.infrastructure.database.connection import (
 from app.infrastructure.database.unit_of_work import UnitOfWork
 from app.infrastructure.redis.connection import create_redis_client
 from app.workers.expirer import run_expirer
+from app.workers.reconciler import run_reconciler
+from app.modules.reservation.infrastructure.reconciliation_persistence import (
+    PostgresReconciliationPersistence,
+)
+from shared.redis.coordination import RedisCoordination
+from shared.redis.cycle_schedule import RedisCycleSchedule
+from shared.redis.snapshot import RedisStockReader
+from shared.redis.reconciliation_writer import RedisStockWriter
+from shared.redis.reconciliation import (
+    ReconciliationConfig,
+    StockReconciler,
+)
 from app.modules.reservation.infrastructure.redis_inventory_guard import (
     RedisInventoryGuardAdapter,
 )
@@ -59,6 +71,25 @@ def create_app(
                 def uow_factory() -> UnitOfWork:
                     return UnitOfWork(session_factory, settings)
 
+                reconciler = StockReconciler(
+                    persistence=PostgresReconciliationPersistence(
+                        uow_factory
+                    ),
+                    inventory=redis_inventory,
+                    coordination=RedisCoordination(redis_client),
+                    reader=RedisStockReader(redis_client),
+                    writer=RedisStockWriter(redis_client),
+                    config=ReconciliationConfig(
+                        hold_min_age_seconds=settings.hold_min_age_seconds,
+                        required_cycles=settings.reconciler_confirm_cycles,
+                        lease_ttl_seconds=settings.rebuilding_marker_ttl_seconds,
+                    ),
+                )
+
+                schedule = RedisCycleSchedule(redis_client)
+
+                api.state.stock_reconciler = reconciler
+
                 api.state.redis_inventory_guard = redis_inventory_guard
                 api.state.uow_factory = uow_factory
                 api.state.redis_client = redis_client
@@ -72,14 +103,28 @@ def create_app(
                     name="reservation-expirer",
                 )
 
+                reconciler_task = asyncio.create_task(
+                    run_reconciler(
+                        reconciler,
+                        schedule,
+                        settings,
+                    ),
+                    name="stock-reconciler",
+                )
+
                 try:
                     yield
 
                 finally:
                     expirer_task.cancel()
+                    reconciler_task.cancel()
 
-                    with suppress(asyncio.CancelledError):
-                        await expirer_task
+                    try:
+                        with suppress(asyncio.CancelledError):
+                            await expirer_task
+                    finally:
+                        with suppress(asyncio.CancelledError):
+                            await reconciler_task
 
             finally:
                 await redis_client.aclose()

@@ -38,7 +38,13 @@ from shared.idempotency.reservation_id import (
     calculate_request_hash,
     generate_reservation_id,
 )
-from shared.redis.results import ReserveStockResult
+from shared.redis.results import (
+    InspectStockResult,
+    ReserveStockResult,
+)
+from app.modules.reservation.application.ports.stock_rebuilder import (
+    StockRebuilder,
+)
 from shared.redis.types import ReservationAttempt
 
 
@@ -83,12 +89,39 @@ def _validate_reserve_result(
     )
 
 
+def _validate_inspection(
+    result: InspectStockResult,
+) -> None:
+    if result is InspectStockResult.READY:
+        return
+
+    if result is InspectStockResult.STOCK_NOT_INITIALIZED:
+        raise APIError(
+            ErrorCode.SERVICE_UNAVAILABLE,
+            reason=ErrorReason.STOCK_NOT_INITIALIZED,
+        )
+
+    if result in (
+        InspectStockResult.STOCK_RECONCILING,
+        InspectStockResult.INCONSISTENT_STATE,
+    ):
+        raise APIError(
+            ErrorCode.SERVICE_UNAVAILABLE,
+            reason=ErrorReason.STOCK_RECONCILING,
+        )
+
+    raise InventoryConsistencyError(
+        f"Unexpected stock inspection: {result.name}."
+    )
+
+
 async def create_reservation(
     data: CreateReservationData,
     uow_factory: Callable[[], ReservationUnitOfWork],
     *,
     ttl_seconds: int,
     redis_inventory: RedisInventoryGuard,
+    stock_rebuilder: StockRebuilder | None = None,
 ) -> CreateReservationResult:
     validate_quantity(data.quantity)
 
@@ -146,20 +179,41 @@ async def create_reservation(
 
             capacity = event.capacity
 
+            # Detectar recuperacao ativa antes de aguardar
+            # o advisory lock compartilhado.
+            inspection, generation = (
+                await redis_inventory.inspect_stock(
+                    data.event_id,
+                    capacity=capacity,
+                )
+            )
+
+            _validate_inspection(inspection)
+
             await uow.stock_coordination.acquire_shared(
                 data.event_id,
             )
 
-            generation = (
-                await redis_inventory.get_stock_generation(
-                    data.event_id,
+            # A reserva Lua revalidara a geracao e as
+            # leases, protegendo a janela entre inspeção
+            # e aquisição do lock.
+
+            if generation is None:
+                raise InventoryConsistencyError(
+                    "Ready stock has no generation."
+                )
+
+            # Ausencia de registro de idempotencia nao
+            # basta se uma reserva inconsistente existir.
+            existing_reservation = (
+                await uow.reservations.get_by_id(
+                    reservation_id
                 )
             )
 
-            if generation is None:
-                raise APIError(
-                    ErrorCode.SERVICE_UNAVAILABLE,
-                    reason=ErrorReason.STOCK_NOT_INITIALIZED,
+            if existing_reservation is not None:
+                raise InventoryConsistencyError(
+                    "Reservation exists without idempotency evidence."
                 )
 
             attempt = ReservationAttempt(
@@ -208,7 +262,27 @@ async def create_reservation(
 
             committed = True
 
-    except Exception:
+    except Exception as exc:
+        if (
+            isinstance(exc, APIError)
+            and exc.reason is ErrorReason.STOCK_NOT_INITIALIZED
+            and stock_rebuilder is not None
+        ):
+            # O UoW original ja foi encerrado.
+            # Nunca reconstruir mantendo seu lock compartilhado.
+            try:
+                await stock_rebuilder.rebuild_event(
+                    data.event_id
+                )
+
+            except Exception:
+                logger.exception(
+                    "On-demand stock reconstruction failed",
+                    extra={
+                        "event_id": str(data.event_id),
+                    },
+                )
+
         if (
             owns_redis_reservation
             and not committed

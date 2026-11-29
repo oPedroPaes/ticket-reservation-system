@@ -25,6 +25,7 @@ from shared.redis.results import (
     CompensateStockResult,
     FinalizeHoldResult,
     InitializeStockResult,
+    InspectStockResult,
     ReserveStockResult,
     RollbackStockResult,
 )
@@ -371,4 +372,93 @@ class RedisInventory:
                 self._released_ttl,
             ),
             result_type=CompensateStockResult,
+        )
+
+
+    async def inspect_stock(
+        self,
+        event_id: UUID,
+        *,
+        capacity: int,
+    ) -> tuple[
+        InspectStockResult,
+        StockGeneration | None,
+    ]:
+        validate_capacity(capacity)
+
+        response = await self._executor.execute_raw(
+            ScriptName.INSPECT_STOCK,
+            keys=(
+                available_key(event_id),
+                metadata_key(event_id),
+                rebuilding_key(event_id),
+                reconciling_key(event_id),
+            ),
+            args=(capacity,),
+        )
+
+        if (
+            not isinstance(response, (list, tuple))
+            or not response
+            or type(response[0]) is not int
+        ):
+            raise ScriptProtocolError(
+                "Invalid stock inspection response."
+            )
+
+        try:
+            result = InspectStockResult(response[0])
+
+        except ValueError as exc:
+            raise ScriptProtocolError(
+                "Unknown stock inspection result."
+            ) from exc
+
+        if result is not InspectStockResult.READY:
+            if len(response) != 1:
+                raise ScriptProtocolError(
+                    "Unexpected inspection payload."
+                )
+
+            return result, None
+
+        if (
+            len(response) != 3
+            or not isinstance(response[1], (str, bytes))
+            or not isinstance(response[2], (str, bytes))
+        ):
+            raise ScriptProtocolError(
+                "Incomplete stock inspection response."
+            )
+
+        run_id = self._as_text(response[1])
+        raw_generation = self._as_text(response[2])
+
+        if (
+            len(run_id) != 40
+            or any(
+                char not in "0123456789abcdef"
+                for char in run_id
+            )
+        ):
+            raise ScriptProtocolError(
+                "Invalid inspection run_id."
+            )
+
+        try:
+            generation = UUID(raw_generation)
+
+        except ValueError as exc:
+            raise ScriptProtocolError(
+                "Invalid inspection generation."
+            ) from exc
+
+        if str(generation) != raw_generation:
+            raise ScriptProtocolError(
+                "Noncanonical inspection generation."
+            )
+
+        return result, StockGeneration(
+            run_id=run_id,
+            generation=generation,
         )
