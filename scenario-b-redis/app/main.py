@@ -64,7 +64,11 @@ def create_app(
                 api.state.redis_client = redis_client
 
                 expirer_task = asyncio.create_task(
-                    run_expirer(uow_factory, settings),
+                    run_expirer(
+                        uow_factory,
+                        settings,
+                        redis_inventory=redis_inventory_guard,
+                    ),
                     name="reservation-expirer",
                 )
 

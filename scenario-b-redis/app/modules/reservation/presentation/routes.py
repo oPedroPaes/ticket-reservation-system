@@ -252,11 +252,13 @@ async def get_reservation_endpoint(
 async def cancel_reservation_endpoint(
     reservation_id: UUID,
     uow_factory: UowFactory,
+    redis_inventory: RedisInventoryDependency,
 ) -> ReservationResponse:
     try:
         reservation = await cancel_reservation(
             reservation_id,
             uow_factory,
+            redis_inventory=redis_inventory,
         )
 
     except ReservationNotFoundError as exc:

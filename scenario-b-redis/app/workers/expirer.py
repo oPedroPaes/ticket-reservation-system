@@ -10,6 +10,7 @@ from app.modules.reservation.application.expire_reservations import (
     expire_reservations,
 )
 from app.modules.reservation.application.ports import (
+    RedisInventoryGuard,
     ReservationUnitOfWork,
 )
 from shared.api.errors import APIError, ErrorCode
@@ -21,6 +22,8 @@ logger = logging.getLogger(__name__)
 async def run_expirer(
     uow_factory: Callable[[], ReservationUnitOfWork],
     settings: Settings,
+    *,
+    redis_inventory: RedisInventoryGuard,
 ) -> None:
     interval = settings.expirer_interval_seconds
     grace = settings.expiration_grace_seconds
@@ -46,6 +49,7 @@ async def run_expirer(
                     uow_factory,
                     grace_seconds=grace,
                     batch_size=batch_size,
+                    redis_inventory=redis_inventory,
                 )
 
                 if count:
