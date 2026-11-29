@@ -24,7 +24,9 @@ from app.modules.reservation.domain.exceptions import (
 )
 from shared.observability.context import bind_context
 from shared.payment.simulator import PaymentConfig
-
+from app.modules.reservation.application.ports import (
+    RedisInventoryGuard,
+)
 
 async def purchase(
     data: CreateReservationData,
@@ -32,6 +34,7 @@ async def purchase(
     *,
     ttl_seconds: int,
     config: PaymentConfig,
+    redis_inventory: RedisInventoryGuard,
 ) -> CreateReservationResult:
     bind_context(event_id=data.event_id)
 
@@ -39,6 +42,7 @@ async def purchase(
         data,
         uow_factory,
         ttl_seconds=ttl_seconds,
+        redis_inventory=redis_inventory,
     )
 
     bind_context(reservation_id=created.reservation.id)

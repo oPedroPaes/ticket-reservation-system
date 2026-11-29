@@ -24,6 +24,9 @@ from app.modules.payment.infrastructure.repositories import (
 from app.modules.ticket.infrastructure.repositories import (
     PostgresTicketRepository,
 )
+from app.modules.reservation.infrastructure.stock_coordination import (
+    PostgresStockCoordination,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +78,10 @@ class UnitOfWork:
     @property
     def inventory(self) -> PostgresInventoryGuard:
         return PostgresInventoryGuard(self.session)
+
+    @property
+    def stock_coordination(self) -> PostgresStockCoordination:
+        return PostgresStockCoordination(self.session)
 
     async def __aenter__(self) -> Self:
         if self._session is not None:

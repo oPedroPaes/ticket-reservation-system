@@ -189,6 +189,7 @@ async def create_reservation_endpoint(
     response: Response,
     uow_factory: UowFactory,
     settings: AppSettings,
+    redis_inventory: RedisInventoryDependency,
 ) -> ReservationResponse:
     try:
         result = await create_reservation(
@@ -199,6 +200,7 @@ async def create_reservation_endpoint(
             ),
             uow_factory,
             ttl_seconds=settings.reservation_ttl_seconds,
+            redis_inventory=redis_inventory,
         )
 
     except EventNotFoundError as exc:
@@ -279,6 +281,7 @@ async def purchase_endpoint(
     response: Response,
     uow_factory: UowFactory,
     settings: AppSettings,
+    redis_inventory: RedisInventoryDependency,
 ) -> ReservationResponse:
     try:
         result = await purchase(
@@ -290,6 +293,7 @@ async def purchase_endpoint(
             uow_factory,
             ttl_seconds=settings.reservation_ttl_seconds,
             config=settings.payment_config(),
+            redis_inventory=redis_inventory,
         )
 
     except EventNotFoundError as exc:

@@ -17,6 +17,9 @@ from app.modules.reservation.application.ports.unit_of_work import (
 from app.modules.reservation.application.ports.redis_inventory_guard import (
     RedisInventoryGuard,
 )
+from app.modules.reservation.application.ports.stock_coordination import (
+    StockCoordination,
+)
 
 __all__ = [
     "EventRepository",
@@ -26,4 +29,5 @@ __all__ = [
     "EventUnitOfWork",
     "ReservationUnitOfWork",
     "RedisInventoryGuard",
+    "StockCoordination",
 ]

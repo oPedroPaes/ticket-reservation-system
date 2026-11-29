@@ -15,7 +15,9 @@ from app.modules.reservation.application.ports.reservation_repository import (
     ReservationRepository,
 )
 from app.modules.ticket.application.ports import TicketUnitOfWork
-
+from app.modules.reservation.application.ports.stock_coordination import (
+    StockCoordination,
+)
 
 class EventUnitOfWork(Protocol):
     @property
@@ -48,6 +50,10 @@ class ReservationUnitOfWork(EventUnitOfWork, Protocol):
 
     @property
     def inventory(self) -> InventoryGuard:
+        ...
+
+    @property
+    def stock_coordination(self) -> StockCoordination:
         ...
 
 

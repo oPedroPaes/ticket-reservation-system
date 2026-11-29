@@ -1,0 +1,54 @@
+# Coordenação de estoque por advisory locks transacionais PostgreSQL.
+
+from typing import Final
+from uuid import UUID
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+
+STOCK_LOCK_NAMESPACE: Final[int] = 7301
+
+
+class PostgresStockCoordination:
+    def __init__(
+        self,
+        session: AsyncSession,
+    ) -> None:
+        self._session = session
+
+    async def acquire_shared(
+        self,
+        event_id: UUID,
+    ) -> None:
+        await self._session.execute(
+            text("""
+                SELECT pg_advisory_xact_lock_shared(
+                    CAST(:namespace AS integer),
+                    hashtext(:event_id)
+                )
+            """),
+            {
+                "namespace": STOCK_LOCK_NAMESPACE,
+                "event_id": str(event_id),
+            },
+        )
+
+    async def try_acquire_exclusive(
+        self,
+        event_id: UUID,
+    ) -> bool:
+        result = await self._session.execute(
+            text("""
+                SELECT pg_try_advisory_xact_lock(
+                    CAST(:namespace AS integer),
+                    hashtext(:event_id)
+                )
+            """),
+            {
+                "namespace": STOCK_LOCK_NAMESPACE,
+                "event_id": str(event_id),
+            },
+        )
+
+        return result.scalar_one()
