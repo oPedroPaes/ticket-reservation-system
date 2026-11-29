@@ -1,7 +1,7 @@
 # Definição dos endpoints HTTP relacionados às reservas.
 
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, TypeAlias
 from uuid import UUID
 
 from fastapi import (
@@ -13,7 +13,11 @@ from fastapi import (
 )
 
 from app.config import Settings
-from app.dependencies import get_settings, get_uow_factory
+from app.dependencies import (
+    get_redis_inventory_guard,
+    get_settings,
+    get_uow_factory,
+)
 from app.infrastructure.database.unit_of_work import UnitOfWork
 from app.modules.reservation.application.cancel_reservation import (
     cancel_reservation,
@@ -31,6 +35,9 @@ from app.modules.reservation.application.get_reservation import (
     get_reservation,
 )
 from app.modules.reservation.application.list_events import list_events
+from app.modules.reservation.application.ports import (
+    RedisInventoryGuard,
+)
 from app.modules.reservation.application.purchase import purchase
 from app.modules.reservation.domain.entities import Reservation
 from app.modules.reservation.domain.exceptions import (
@@ -73,6 +80,11 @@ IdempotencyKey = Annotated[
     Depends(get_idempotency_key),
 ]
 
+RedisInventoryDependency: TypeAlias = Annotated[
+    RedisInventoryGuard,
+    Depends(get_redis_inventory_guard),
+]
+
 
 def _reservation_response(
     reservation: Reservation,
@@ -102,6 +114,7 @@ def _reservation_response(
 async def create_event_endpoint(
     payload: EventCreate,
     uow_factory: UowFactory,
+    redis_inventory: RedisInventoryDependency,
 ) -> EventResponse:
     data = CreateEventData(
         name=payload.name,
@@ -111,7 +124,11 @@ async def create_event_endpoint(
         price=payload.price,
     )
 
-    event = await create_event(data, uow_factory)
+    event = await create_event(
+        data,
+        uow_factory,
+        redis_inventory=redis_inventory,
+    )
 
     return EventResponse.model_validate(event)
 
