@@ -21,6 +21,9 @@ from app.modules.payment.infrastructure.repositories import (
     PostgresPaymentFaultRepository,
     PostgresPaymentRepository,
 )
+from app.modules.ticket.infrastructure.repositories import (
+    PostgresTicketRepository,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +63,10 @@ class UnitOfWork:
     @property
     def payment_fault(self) -> PostgresPaymentFaultRepository:
         return PostgresPaymentFaultRepository(self.session)
+
+    @property
+    def tickets(self) -> PostgresTicketRepository:
+        return PostgresTicketRepository(self.session)
 
     @property
     def idempotency(self) -> PostgresIdempotencyRepository:

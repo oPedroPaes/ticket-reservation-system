@@ -8,15 +8,9 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import Settings
 from app.infrastructure.database.base import Base
-from app.modules.reservation.infrastructure import models as reservation_models
 from app.modules.payment.infrastructure import models as payment_models
-
-# Importar os models ORM conforme forem implementados.
-
-settings = Settings()
-url = settings.database_url.get_secret_value()
-target_metadata = Base.metadata
-
+from app.modules.reservation.infrastructure import models as reservation_models
+from app.modules.ticket.infrastructure import models as ticket_models
 
 settings = Settings()
 url = settings.database_url.get_secret_value()
