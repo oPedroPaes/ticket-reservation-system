@@ -20,7 +20,12 @@ from pydantic import (
     model_validator,
 )
 
-MAX_INTEGER = 2_147_483_647
+from shared.domain.validators import (
+    MAX_CAPACITY,
+    MAX_INTEGER,
+    MAX_PURCHASE_QUANTITY,
+    validate_event_pricing,
+)
 
 # Funções auxiliares
 
@@ -135,6 +140,16 @@ type ValidationCode = Annotated[
     ),
 ]
 
+type EventCapacity = Annotated[
+    int,
+    Field(strict=True, gt=0, le=MAX_CAPACITY),
+]
+
+type PurchaseQuantity = Annotated[
+    int,
+    Field(strict=True, gt=0, le=MAX_PURCHASE_QUANTITY),
+]
+
 # Enums
 
 class ReservationStatus(StrEnum):
@@ -182,14 +197,23 @@ class EventCreate(BaseModel):
     name: EventName
     description: EventDescription
     event_date: UTCDateTimeInput
-    capacity: PositiveInteger
+    capacity: EventCapacity
     price: MonetaryInput
+
+    @model_validator(mode="after")
+    def validate_pricing(self) -> Self:
+        validate_event_pricing(
+            self.capacity,
+            self.price,
+        )
+
+        return self
 
 class ReservationCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     event_id: UUID
-    quantity: PositiveInteger
+    quantity: PurchaseQuantity
 
 class PurchaseCreate(ReservationCreate):
     pass
@@ -206,7 +230,7 @@ class EventResponse(BaseModel):
     name: EventName
     description: EventDescription
     event_date: UTCDateTime
-    capacity: PositiveInteger
+    capacity: EventCapacity
     available_quantity: NonNegativeInteger
     price: MonetaryAmount
     created_at: UTCDateTime
@@ -221,7 +245,7 @@ class ReservationResponse(BaseModel):
 
     reservation_id: UUID
     event_id: UUID
-    quantity: PositiveInteger
+    quantity: PurchaseQuantity
     total_amount: MonetaryAmount
     status: ReservationStatus
     cancel_reason: CancelReason | None
@@ -258,7 +282,7 @@ class TicketResponse(BaseModel):
     id: UUID
     reservation_id: UUID
     event_id: UUID
-    sequence_number: PositiveInteger
+    sequence_number: PurchaseQuantity
     validation_code: ValidationCode
     status: TicketStatus
     created_at: UTCDateTime
