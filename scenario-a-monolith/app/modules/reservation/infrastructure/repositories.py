@@ -198,6 +198,35 @@ class PostgresReservationRepository:
 
         return result.scalar_one()
 
+    async def list_expired_for_update(
+        self,
+        *,
+        cutoff: datetime,
+        limit: int,
+    ) -> list[Reservation]:
+        statement = (
+            select(ReservationModel)
+            .where(
+                ReservationModel.status
+                == ReservationStatus.PENDING_PAYMENT.value,
+                ReservationModel.expires_at <= cutoff,
+            )
+            .order_by(
+                ReservationModel.expires_at.asc(),
+                ReservationModel.id.asc(),
+            )
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        )
+
+        result = await self._session.scalars(statement)
+
+        return [
+            self._to_entity(model)
+            for model in result.all()
+        ]
+
     async def transition_pending(
         self,
         *,

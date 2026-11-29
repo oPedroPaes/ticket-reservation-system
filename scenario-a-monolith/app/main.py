@@ -1,6 +1,7 @@
-# Inicialização do FastAPI
+# Inicialização do FastAPI.
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 
@@ -11,6 +12,7 @@ from app.infrastructure.database.connection import (
     create_session_factory,
 )
 from app.infrastructure.database.unit_of_work import UnitOfWork
+from app.workers.expirer import run_expirer
 from shared.api.exception_handlers import register_exception_handlers
 from shared.observability.logging import configure_logging
 from shared.observability.middleware import RequestContextMiddleware
@@ -28,14 +30,26 @@ def create_app(
         engine = create_engine(settings)
 
         try:
-            factory = create_session_factory(engine)
+            session_factory = create_session_factory(engine)
 
-            api.state.uow_factory = lambda: UnitOfWork(
-                factory,
-                settings,
+            def uow_factory() -> UnitOfWork:
+                return UnitOfWork(session_factory, settings)
+
+            api.state.uow_factory = uow_factory
+
+            expirer_task = asyncio.create_task(
+                run_expirer(uow_factory, settings),
+                name="reservation-expirer",
             )
 
-            yield
+            try:
+                yield
+
+            finally:
+                expirer_task.cancel()
+
+                with suppress(asyncio.CancelledError):
+                    await expirer_task
 
         finally:
             await engine.dispose()

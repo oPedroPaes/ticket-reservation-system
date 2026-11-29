@@ -12,8 +12,15 @@ from app.modules.reservation.application.dto import (
     CreateReservationData,
     CreateReservationResult,
 )
+from app.modules.reservation.application.get_reservation import (
+    get_reservation,
+)
 from app.modules.reservation.application.ports.unit_of_work import (
     PurchaseUnitOfWork,
+)
+from app.modules.reservation.domain.enums import ReservationStatus
+from app.modules.reservation.domain.exceptions import (
+    InvalidStateTransitionError,
 )
 from shared.observability.context import bind_context
 from shared.payment.simulator import PaymentConfig
@@ -39,11 +46,27 @@ async def purchase(
     if created.replayed:
         return created
 
-    completed = await complete_payment(
-        created.reservation.id,
-        uow_factory,
-        config=config,
-    )
+    try:
+        completed = await complete_payment(
+            created.reservation.id,
+            uow_factory,
+            config=config,
+        )
+
+    except InvalidStateTransitionError:
+        # A reserva pode ter sido cancelada antes da simulação.
+        reservation = await get_reservation(
+            created.reservation.id,
+            uow_factory,
+        )
+
+        if reservation.status != ReservationStatus.CANCELLED:
+            raise
+
+        return CreateReservationResult(
+            reservation=reservation,
+            replayed=False,
+        )
 
     return CreateReservationResult(
         reservation=completed.reservation,

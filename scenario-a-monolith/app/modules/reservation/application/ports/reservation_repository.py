@@ -37,6 +37,14 @@ class ReservationRepository(Protocol):
     async def current_time(self) -> datetime:
         ...
 
+    async def list_expired_for_update(
+        self,
+        *,
+        cutoff: datetime,
+        limit: int,
+    ) -> list[Reservation]:
+        ...
+
     async def transition_pending(
         self,
         *,

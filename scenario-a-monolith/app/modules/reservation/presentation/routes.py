@@ -15,6 +15,9 @@ from fastapi import (
 from app.config import Settings
 from app.dependencies import get_settings, get_uow_factory
 from app.infrastructure.database.unit_of_work import UnitOfWork
+from app.modules.reservation.application.cancel_reservation import (
+    cancel_reservation,
+)
 from app.modules.reservation.application.create_event import create_event
 from app.modules.reservation.application.create_reservation import (
     create_reservation,
@@ -217,6 +220,31 @@ async def get_reservation_endpoint(
 
     except ReservationNotFoundError as exc:
         raise APIError(ErrorCode.RESERVATION_NOT_FOUND) from exc
+
+    return _reservation_response(reservation)
+
+
+@router.post(
+    "/reservations/{reservation_id}/cancel",
+    response_model=ReservationResponse,
+    status_code=status.HTTP_200_OK,
+    tags=["Reservations"],
+)
+async def cancel_reservation_endpoint(
+    reservation_id: UUID,
+    uow_factory: UowFactory,
+) -> ReservationResponse:
+    try:
+        reservation = await cancel_reservation(
+            reservation_id,
+            uow_factory,
+        )
+
+    except ReservationNotFoundError as exc:
+        raise APIError(ErrorCode.RESERVATION_NOT_FOUND) from exc
+
+    except InvalidStateTransitionError as exc:
+        raise APIError(ErrorCode.INVALID_STATE_TRANSITION) from exc
 
     return _reservation_response(reservation)
 
