@@ -1,0 +1,517 @@
+import asyncio
+from collections import Counter
+
+import httpx
+import pytest
+
+from shared.payment.simulator import PaymentOutcome
+from tests.client.payment_outcome import find_payment_key
+
+
+async def parallel_requests(
+    scenario_client,
+    requests,
+):
+    gate = asyncio.Event()
+
+    limits = httpx.Limits(
+        max_connections=50,
+        max_keepalive_connections=20,
+    )
+
+    async with httpx.AsyncClient(
+        base_url=scenario_client.base_url,
+        timeout=10.0,
+        limits=limits,
+        trust_env=False,
+    ) as client:
+
+        async def execute(method, path, kwargs):
+            await gate.wait()
+
+            return await client.request(
+                method,
+                path,
+                **kwargs,
+            )
+
+        tasks = [
+            asyncio.create_task(
+                execute(method, path, kwargs)
+            )
+            for method, path, kwargs in requests
+        ]
+
+        gate.set()
+
+        try:
+            return await asyncio.wait_for(
+                asyncio.gather(*tasks),
+                timeout=30,
+            )
+
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+
+            await asyncio.gather(
+                *tasks,
+                return_exceptions=True,
+            )
+
+
+def assert_stock(scenario_client, event_id, expected):
+    response = scenario_client.get_event(event_id)
+
+    assert response.status_code == 200
+
+    assert (
+        response.json()["available_quantity"]
+        == expected
+    )
+
+
+@pytest.mark.all
+@pytest.mark.parametrize(
+    "quantity,requests_count,expected_accepted,remaining",
+    [
+        (1, 30, 20, 0),
+        (3, 15, 6, 2),
+    ],
+)
+async def test_concurrent_purchases(
+    scenario_client,
+    seeded_events,
+    invariant_report,
+    quantity,
+    requests_count,
+    expected_accepted,
+    remaining,
+):
+    event = seeded_events[0]
+
+    requests = []
+
+    for index in range(requests_count):
+        key = find_payment_key(
+            f"concurrent-stock-{index}",
+            PaymentOutcome.APPROVED,
+        )
+
+        requests.append((
+            "POST",
+            scenario_client.routes["purchases"],
+            {
+                "json": {
+                    "event_id": event["id"],
+                    "quantity": quantity,
+                },
+                "headers": {
+                    "Idempotency-Key": key,
+                },
+            },
+        ))
+
+    responses = await parallel_requests(
+        scenario_client,
+        requests,
+    )
+
+    accepted = []
+    rejected = []
+
+    for response in responses:
+        if response.status_code in (201, 202):
+            accepted.append(response.json())
+
+        elif response.status_code == 409:
+            assert (
+                response.json()["error"]["code"]
+                == "OUT_OF_STOCK"
+            )
+
+            rejected.append(response.json())
+
+        else:
+            pytest.fail(
+                f"Unexpected response: "
+                f"{response.status_code} {response.text}"
+            )
+
+    assert len(accepted) == expected_accepted
+
+    assert len(rejected) == (
+        requests_count - expected_accepted
+    )
+
+    # A e B possuem conclusão síncrona.
+    if scenario_client.scenario in ("A", "B"):
+        assert all(
+            item["status"] == "CONFIRMED"
+            for item in accepted
+        )
+
+        report = invariant_report()
+
+        assert (
+            report["counts"]["reservations"]
+            == expected_accepted
+        )
+
+        assert (
+            report["counts"]["payments"]
+            == expected_accepted
+        )
+
+        assert (
+            report["counts"]["idempotency_keys"]
+            == expected_accepted
+        )
+
+        assert (
+            report["counts"]["tickets"]
+            == expected_accepted * quantity
+        )
+
+        assert report["overbooking"] == 0
+        assert report["violations"] == []
+
+    assert_stock(
+        scenario_client,
+        event["id"],
+        remaining,
+    )
+
+
+@pytest.mark.ab_only
+async def test_concurrent_idempotent_purchases(
+    scenario_client,
+    seeded_events,
+    invariant_report,
+):
+    event = seeded_events[0]
+
+    key = find_payment_key(
+        "concurrent-duplicate",
+        PaymentOutcome.APPROVED,
+    )
+
+    requests = [
+        (
+            "POST",
+            scenario_client.routes["purchases"],
+            {
+                "json": {
+                    "event_id": event["id"],
+                    "quantity": 4,
+                },
+                "headers": {
+                    "Idempotency-Key": key,
+                },
+            },
+        )
+        for _ in range(30)
+    ]
+
+    responses = await parallel_requests(
+        scenario_client,
+        requests,
+    )
+
+    statuses = Counter(
+        response.status_code
+        for response in responses
+    )
+
+    assert statuses[201] == 1
+    assert set(statuses) <= {200, 201, 409}
+
+    reservation_ids = set()
+
+    for response in responses:
+        if response.status_code == 409:
+            assert (
+                response.json()["error"]["code"]
+                == "REQUEST_IN_PROGRESS"
+            )
+
+            continue
+
+        reservation_ids.add(
+            response.json()["reservation_id"]
+        )
+
+        if response.status_code == 200:
+            assert (
+                response.headers["Idempotent-Replayed"]
+                == "true"
+            )
+
+    assert len(reservation_ids) == 1
+
+    reservation_id = reservation_ids.pop()
+
+    reservation = scenario_client.get_reservation(
+        reservation_id
+    )
+
+    assert reservation.status_code == 200
+    assert reservation.json()["status"] == "CONFIRMED"
+
+    assert_stock(
+        scenario_client,
+        event["id"],
+        16,
+    )
+
+    report = invariant_report()
+
+    assert report["counts"]["reservations"] == 1
+    assert report["counts"]["idempotency_keys"] == 1
+    assert report["counts"]["payments"] == 1
+    assert report["counts"]["tickets"] == 4
+
+
+@pytest.mark.ab_only
+async def test_concurrent_payments(
+    scenario_client,
+    seeded_events,
+    invariant_report,
+):
+    event = seeded_events[0]
+
+    key = find_payment_key(
+        "concurrent-payments",
+        PaymentOutcome.APPROVED,
+    )
+
+    response = scenario_client.reserve(
+        event["id"],
+        4,
+        key,
+    )
+
+    assert response.status_code == 201
+
+    reservation_id = response.json()["reservation_id"]
+
+    requests = [
+        (
+            "POST",
+            scenario_client.routes["payments"],
+            {
+                "json": {
+                    "reservation_id": reservation_id,
+                },
+            },
+        )
+        for _ in range(10)
+    ]
+
+    responses = await parallel_requests(
+        scenario_client,
+        requests,
+    )
+
+    statuses = Counter(
+        response.status_code
+        for response in responses
+    )
+
+    assert statuses == {201: 1, 200: 9}
+
+    original = next(
+        response.json()
+        for response in responses
+        if response.status_code == 201
+    )
+
+    assert original["status"] == "APPROVED"
+
+    for response in responses:
+        assert response.json() == original
+
+    report = invariant_report()
+
+    assert report["counts"]["reservations"] == 1
+    assert report["counts"]["payments"] == 1
+    assert report["counts"]["tickets"] == 4
+
+    assert_stock(
+        scenario_client,
+        event["id"],
+        16,
+    )
+
+
+@pytest.mark.ab_only
+async def test_concurrent_cancellations(
+    scenario_client,
+    seeded_events,
+    invariant_report,
+):
+    event = seeded_events[0]
+
+    response = scenario_client.reserve(
+        event["id"],
+        4,
+        "concurrent-cancellation-01",
+    )
+
+    assert response.status_code == 201
+
+    reservation_id = response.json()["reservation_id"]
+
+    path = scenario_client.routes[
+        "cancel_reservation"
+    ].format(
+        reservation_id=reservation_id
+    )
+
+    responses = await parallel_requests(
+        scenario_client,
+        [
+            ("POST", path, {})
+            for _ in range(30)
+        ],
+    )
+
+    statuses = Counter(
+        response.status_code
+        for response in responses
+    )
+
+    assert statuses == {200: 1, 409: 29}
+
+    for response in responses:
+        if response.status_code == 409:
+            assert (
+                response.json()["error"]["code"]
+                == "INVALID_STATE_TRANSITION"
+            )
+
+    assert_stock(
+        scenario_client,
+        event["id"],
+        20,
+    )
+
+    report = invariant_report()
+
+    assert report["counts"]["payments"] == 0
+    assert report["counts"]["tickets"] == 0
+
+    assert (
+        report["cancel_reason_counts"]["USER_REQUEST"]
+        == 1
+    )
+
+
+@pytest.mark.ab_only
+async def test_payment_racing_with_cancellation(
+    scenario_client,
+    seeded_events,
+):
+    event = seeded_events[0]
+
+    key = find_payment_key(
+        "payment-cancellation-race",
+        PaymentOutcome.APPROVED,
+    )
+
+    response = scenario_client.reserve(
+        event["id"],
+        4,
+        key,
+    )
+
+    assert response.status_code == 201
+
+    reservation_id = response.json()["reservation_id"]
+
+    cancel_path = scenario_client.routes[
+        "cancel_reservation"
+    ].format(
+        reservation_id=reservation_id
+    )
+
+    payment, cancellation = await parallel_requests(
+        scenario_client,
+        [
+            (
+                "POST",
+                scenario_client.routes["payments"],
+                {
+                    "json": {
+                        "reservation_id": reservation_id,
+                    },
+                },
+            ),
+            ("POST", cancel_path, {}),
+        ],
+    )
+
+    reservation_response = (
+        scenario_client.get_reservation(
+            reservation_id
+        )
+    )
+
+    assert reservation_response.status_code == 200
+
+    reservation = reservation_response.json()
+
+    tickets = scenario_client.get_reservation_tickets(
+        reservation_id
+    )
+
+    assert tickets.status_code == 200
+
+    if reservation["status"] == "CONFIRMED":
+        assert payment.status_code == 201
+        assert payment.json()["status"] == "APPROVED"
+
+        assert cancellation.status_code == 409
+
+        assert (
+            cancellation.json()["error"]["code"]
+            == "INVALID_STATE_TRANSITION"
+        )
+
+        assert len(tickets.json()) == 4
+
+        assert_stock(
+            scenario_client,
+            event["id"],
+            16,
+        )
+
+    else:
+        assert reservation["status"] == "CANCELLED"
+
+        assert (
+            reservation["cancel_reason"]
+            == "USER_REQUEST"
+        )
+
+        assert cancellation.status_code == 200
+
+        if payment.status_code == 201:
+            assert payment.json()["status"] == "REJECTED"
+
+        else:
+            assert payment.status_code == 409
+
+            assert (
+                payment.json()["error"]["code"]
+                == "INVALID_STATE_TRANSITION"
+            )
+
+        assert tickets.json() == []
+
+        assert_stock(
+            scenario_client,
+            event["id"],
+            20,
+        )

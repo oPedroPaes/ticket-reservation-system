@@ -5,3 +5,4 @@ fastapi
 pydantic
 PyYAML
 python-dotenv
+psycopg[binary]
