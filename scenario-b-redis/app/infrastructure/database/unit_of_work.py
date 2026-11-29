@@ -10,7 +10,7 @@ from app.infrastructure.database.connection import (
     translate_database_error,
 )
 from app.modules.reservation.infrastructure.inventory_guard import (
-    PessimisticLockInventoryGuard,
+    PostgresInventoryGuard,
 )
 from app.modules.reservation.infrastructure.repositories import (
     PostgresEventRepository,
@@ -73,8 +73,8 @@ class UnitOfWork:
         return PostgresIdempotencyRepository(self.session)
 
     @property
-    def inventory(self) -> PessimisticLockInventoryGuard:
-        return PessimisticLockInventoryGuard(self.session)
+    def inventory(self) -> PostgresInventoryGuard:
+        return PostgresInventoryGuard(self.session)
 
     async def __aenter__(self) -> Self:
         if self._session is not None:

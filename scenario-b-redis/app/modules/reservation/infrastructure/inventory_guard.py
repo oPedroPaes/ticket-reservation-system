@@ -1,9 +1,9 @@
-# Implementação do controle de estoque com bloqueio pessimista no PostgreSQL.
+# Persistência condicional do estoque no PostgreSQL.
 
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.reservation.domain.exceptions import (
@@ -15,7 +15,7 @@ from app.modules.reservation.infrastructure.models import EventModel
 from shared.domain.validators import validate_quantity
 
 
-class PessimisticLockInventoryGuard:
+class PostgresInventoryGuard:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
@@ -28,26 +28,35 @@ class PessimisticLockInventoryGuard:
         validate_quantity(quantity)
 
         statement = (
-            select(EventModel)
-            .where(EventModel.id == event_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+            update(EventModel)
+            .where(
+                EventModel.id == event_id,
+                EventModel.available_quantity >= quantity,
+            )
+            .values(
+                available_quantity=(
+                    EventModel.available_quantity - quantity
+                ),
+            )
+            .returning(EventModel.price)
         )
 
         result = await self._session.execute(statement)
-        event = result.scalar_one_or_none()
+        price = result.scalar_one_or_none()
 
-        if event is None:
+        if price is not None:
+            return price
+
+        event_result = await self._session.execute(
+            select(EventModel.id).where(
+                EventModel.id == event_id,
+            )
+        )
+
+        if event_result.scalar_one_or_none() is None:
             raise EventNotFoundError()
 
-        if event.available_quantity < quantity:
-            raise OutOfStockError()
-
-        event.available_quantity -= quantity
-
-        await self._session.flush()
-
-        return event.price
+        raise OutOfStockError()
 
     async def release(
         self,
@@ -58,29 +67,24 @@ class PessimisticLockInventoryGuard:
         validate_quantity(quantity)
 
         statement = (
-            select(EventModel)
-            .where(EventModel.id == event_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+            update(EventModel)
+            .where(
+                EventModel.id == event_id,
+                EventModel.available_quantity
+                <= EventModel.capacity - quantity,
+            )
+            .values(
+                available_quantity=(
+                    EventModel.available_quantity + quantity
+                ),
+            )
+            .returning(EventModel.id)
         )
 
         result = await self._session.execute(statement)
-        event = result.scalar_one_or_none()
 
-        if event is None:
+        if result.scalar_one_or_none() is None:
             raise InventoryConsistencyError(
-                "Reservation event does not exist."
+                "Reservation event does not exist "
+                "or inventory release exceeds event capacity."
             )
-
-        available_quantity = (
-            event.available_quantity + quantity
-        )
-
-        if available_quantity > event.capacity:
-            raise InventoryConsistencyError(
-                "Inventory release exceeds event capacity."
-            )
-
-        event.available_quantity = available_quantity
-
-        await self._session.flush()
