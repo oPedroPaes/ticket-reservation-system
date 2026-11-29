@@ -1,0 +1,1 @@
+# Implementações de infraestrutura do módulo de reservas.

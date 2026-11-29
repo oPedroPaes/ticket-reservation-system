@@ -8,8 +8,14 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import Settings
 from app.infrastructure.database.base import Base
+from app.modules.reservation.infrastructure import models
 
 # Importar os models ORM conforme forem implementados.
+
+settings = Settings()
+url = settings.database_url.get_secret_value()
+target_metadata = Base.metadata
+
 
 settings = Settings()
 url = settings.database_url.get_secret_value()

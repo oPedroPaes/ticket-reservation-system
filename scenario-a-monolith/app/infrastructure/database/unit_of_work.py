@@ -1,5 +1,3 @@
-# Gerenciamento das transações
-
 import logging
 from types import TracebackType
 from typing import Self
@@ -10,6 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.config import Settings
 from app.infrastructure.database.connection import (
     translate_database_error,
+)
+from app.modules.reservation.infrastructure.repositories import (
+    PostgresEventRepository,
 )
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,10 @@ class UnitOfWork:
             )
 
         return self._session
+
+    @property
+    def events(self) -> PostgresEventRepository:
+        return PostgresEventRepository(self.session)
 
     async def __aenter__(self) -> Self:
         if self._session is not None:
