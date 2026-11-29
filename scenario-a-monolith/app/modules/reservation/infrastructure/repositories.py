@@ -1,10 +1,8 @@
-# Implementação das operações de persistência das reservas e consultas ao banco.
-
 from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.reservation.domain.entities import (
@@ -15,6 +13,9 @@ from app.modules.reservation.domain.entities import (
 from app.modules.reservation.domain.enums import (
     CancelReason,
     ReservationStatus,
+)
+from app.modules.reservation.domain.exceptions import (
+    InvalidStateTransitionError,
 )
 from app.modules.reservation.infrastructure.models import (
     EventModel,
@@ -163,6 +164,79 @@ class PostgresReservationRepository:
             ReservationModel,
             reservation_id,
         )
+
+        if model is None:
+            return None
+
+        return self._to_entity(model)
+
+    async def get_for_update(
+        self,
+        reservation_id: UUID,
+    ) -> Reservation | None:
+        statement = (
+            select(ReservationModel)
+            .where(
+                ReservationModel.id == reservation_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+        result = await self._session.execute(statement)
+        model = result.scalar_one_or_none()
+
+        if model is None:
+            return None
+
+        return self._to_entity(model)
+
+    async def current_time(self) -> datetime:
+        result = await self._session.execute(
+            select(func.clock_timestamp())
+        )
+
+        return result.scalar_one()
+
+    async def transition_pending(
+        self,
+        *,
+        reservation_id: UUID,
+        status: ReservationStatus,
+        cancel_reason: CancelReason | None = None,
+    ) -> Reservation | None:
+        if status == ReservationStatus.CONFIRMED:
+            if cancel_reason is not None:
+                raise InvalidStateTransitionError()
+
+        elif status == ReservationStatus.CANCELLED:
+            if not isinstance(cancel_reason, CancelReason):
+                raise InvalidStateTransitionError()
+
+        else:
+            raise InvalidStateTransitionError()
+
+        statement = (
+            update(ReservationModel)
+            .where(
+                ReservationModel.id == reservation_id,
+                ReservationModel.status
+                == ReservationStatus.PENDING_PAYMENT.value,
+            )
+            .values(
+                status=status.value,
+                cancel_reason=(
+                    cancel_reason.value
+                    if cancel_reason is not None
+                    else None
+                ),
+            )
+            .returning(ReservationModel)
+            .execution_options(populate_existing=True)
+        )
+
+        result = await self._session.execute(statement)
+        model = result.scalar_one_or_none()
 
         if model is None:
             return None

@@ -11,3 +11,11 @@ class InventoryGuard(Protocol):
         quantity: int,
     ) -> Decimal:
         ...
+
+    async def release(
+        self,
+        *,
+        event_id: UUID,
+        quantity: int,
+    ) -> None:
+        ...

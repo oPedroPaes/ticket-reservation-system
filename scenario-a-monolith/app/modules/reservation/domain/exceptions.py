@@ -18,3 +18,11 @@ class IdempotencyKeyReusedError(Exception):
 
 class RequestInProgressError(Exception):
     pass
+
+
+class InvalidStateTransitionError(Exception):
+    pass
+
+
+class InventoryConsistencyError(RuntimeError):
+    pass

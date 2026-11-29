@@ -28,13 +28,18 @@ from app.modules.reservation.application.get_reservation import (
     get_reservation,
 )
 from app.modules.reservation.application.list_events import list_events
+from app.modules.reservation.application.purchase import purchase
 from app.modules.reservation.domain.entities import Reservation
 from app.modules.reservation.domain.exceptions import (
     EventNotFoundError,
     IdempotencyKeyReusedError,
+    InvalidStateTransitionError,
     OutOfStockError,
     RequestInProgressError,
     ReservationNotFoundError,
+)
+from app.modules.reservation.presentation.idempotency import (
+    get_idempotency_key,
 )
 from shared.api.errors import APIError, ErrorCode
 from shared.api.schemas import (
@@ -42,12 +47,11 @@ from shared.api.schemas import (
     EventListResponse,
     EventResponse,
     PaginationParams,
+    PurchaseCreate,
     ReservationCreate,
     ReservationResponse,
 )
-from app.modules.reservation.presentation.idempotency import (
-    get_idempotency_key,
-)
+
 
 router = APIRouter()
 
@@ -145,6 +149,7 @@ async def get_event_endpoint(
 ) -> EventResponse:
     try:
         event = await get_event(event_id, uow_factory)
+
     except EventNotFoundError as exc:
         raise APIError(ErrorCode.EVENT_NOT_FOUND) from exc
 
@@ -214,3 +219,54 @@ async def get_reservation_endpoint(
         raise APIError(ErrorCode.RESERVATION_NOT_FOUND) from exc
 
     return _reservation_response(reservation)
+
+
+@router.post(
+    "/purchases",
+    response_model=ReservationResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={200: {"model": ReservationResponse}},
+    tags=["Purchases"],
+)
+async def purchase_endpoint(
+    payload: PurchaseCreate,
+    idempotency_key: IdempotencyKey,
+    response: Response,
+    uow_factory: UowFactory,
+    settings: AppSettings,
+) -> ReservationResponse:
+    try:
+        result = await purchase(
+            CreateReservationData(
+                event_id=payload.event_id,
+                quantity=payload.quantity,
+                idempotency_key=idempotency_key,
+            ),
+            uow_factory,
+            ttl_seconds=settings.reservation_ttl_seconds,
+            config=settings.payment_config(),
+        )
+
+    except EventNotFoundError as exc:
+        raise APIError(ErrorCode.EVENT_NOT_FOUND) from exc
+
+    except OutOfStockError as exc:
+        raise APIError(ErrorCode.OUT_OF_STOCK) from exc
+
+    except IdempotencyKeyReusedError as exc:
+        raise APIError(ErrorCode.IDEMPOTENCY_KEY_REUSED) from exc
+
+    except RequestInProgressError as exc:
+        raise APIError(ErrorCode.REQUEST_IN_PROGRESS) from exc
+
+    except ReservationNotFoundError as exc:
+        raise APIError(ErrorCode.RESERVATION_NOT_FOUND) from exc
+
+    except InvalidStateTransitionError as exc:
+        raise APIError(ErrorCode.INVALID_STATE_TRANSITION) from exc
+
+    if result.replayed:
+        response.status_code = status.HTTP_200_OK
+        response.headers["Idempotent-Replayed"] = "true"
+
+    return _reservation_response(result.reservation)

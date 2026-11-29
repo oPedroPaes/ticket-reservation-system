@@ -1,6 +1,7 @@
 from types import TracebackType
 from typing import Protocol, Self
 
+from app.modules.payment.application.ports import PaymentUnitOfWork
 from app.modules.reservation.application.ports.event_repository import (
     EventRepository,
 )
@@ -13,6 +14,7 @@ from app.modules.reservation.application.ports.inventory_guard import (
 from app.modules.reservation.application.ports.reservation_repository import (
     ReservationRepository,
 )
+from app.modules.ticket.application.ports import TicketUnitOfWork
 
 
 class EventUnitOfWork(Protocol):
@@ -47,3 +49,12 @@ class ReservationUnitOfWork(EventUnitOfWork, Protocol):
     @property
     def inventory(self) -> InventoryGuard:
         ...
+
+
+class PurchaseUnitOfWork(
+    ReservationUnitOfWork,
+    PaymentUnitOfWork,
+    TicketUnitOfWork,
+    Protocol,
+):
+    pass

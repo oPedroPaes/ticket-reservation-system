@@ -1,5 +1,6 @@
 # Interfaces das dependências externas utilizadas pelos casos de uso.
 
+from datetime import datetime
 from decimal import Decimal
 from types import TracebackType
 from typing import Protocol, Self
@@ -18,6 +19,7 @@ class PaymentRepository(Protocol):
         reservation_id: UUID,
         amount: Decimal,
         status: PaymentStatus,
+        processed_at: datetime | None = None,
     ) -> Payment:
         ...
 

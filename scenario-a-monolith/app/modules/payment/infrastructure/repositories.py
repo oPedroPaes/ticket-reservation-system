@@ -1,5 +1,6 @@
 # Implementação da persistência e consulta dos pagamentos.
 
+from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -12,7 +13,10 @@ from app.modules.payment.infrastructure.models import (
     PaymentFaultModel,
     PaymentModel,
 )
-from shared.domain.validators import validate_price
+from shared.domain.validators import (
+    DomainValidationError,
+    validate_price,
+)
 from shared.payment.simulator import PaymentFaultMode
 
 
@@ -37,8 +41,21 @@ class PostgresPaymentRepository:
         reservation_id: UUID,
         amount: Decimal,
         status: PaymentStatus,
+        processed_at: datetime | None = None,
     ) -> Payment:
         validate_price(amount)
+
+        if status == PaymentStatus.PENDING:
+            if processed_at is not None:
+                raise DomainValidationError(
+                    "Pending payment cannot have a processing timestamp."
+                )
+
+        elif processed_at is not None:
+            if processed_at.utcoffset() is None:
+                raise DomainValidationError(
+                    "Processing timestamp must have a timezone."
+                )
 
         model = PaymentModel(
             id=payment_id,
@@ -48,7 +65,11 @@ class PostgresPaymentRepository:
             processed_at=(
                 None
                 if status == PaymentStatus.PENDING
-                else func.clock_timestamp()
+                else (
+                    processed_at
+                    if processed_at is not None
+                    else func.clock_timestamp()
+                )
             ),
         )
 
