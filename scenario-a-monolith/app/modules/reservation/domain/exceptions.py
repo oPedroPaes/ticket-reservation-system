@@ -2,3 +2,19 @@
 
 class EventNotFoundError(Exception):
     pass
+
+
+class ReservationNotFoundError(Exception):
+    pass
+
+
+class OutOfStockError(Exception):
+    pass
+
+
+class IdempotencyKeyReusedError(Exception):
+    pass
+
+
+class RequestInProgressError(Exception):
+    pass

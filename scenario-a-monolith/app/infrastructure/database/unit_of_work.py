@@ -9,8 +9,13 @@ from app.config import Settings
 from app.infrastructure.database.connection import (
     translate_database_error,
 )
+from app.modules.reservation.infrastructure.inventory_guard import (
+    PessimisticLockInventoryGuard,
+)
 from app.modules.reservation.infrastructure.repositories import (
     PostgresEventRepository,
+    PostgresIdempotencyRepository,
+    PostgresReservationRepository,
 )
 
 logger = logging.getLogger(__name__)
@@ -39,6 +44,18 @@ class UnitOfWork:
     @property
     def events(self) -> PostgresEventRepository:
         return PostgresEventRepository(self.session)
+
+    @property
+    def reservations(self) -> PostgresReservationRepository:
+        return PostgresReservationRepository(self.session)
+
+    @property
+    def idempotency(self) -> PostgresIdempotencyRepository:
+        return PostgresIdempotencyRepository(self.session)
+
+    @property
+    def inventory(self) -> PessimisticLockInventoryGuard:
+        return PessimisticLockInventoryGuard(self.session)
 
     async def __aenter__(self) -> Self:
         if self._session is not None:

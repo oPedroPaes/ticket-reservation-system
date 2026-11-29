@@ -34,23 +34,3 @@ class EventRepository(Protocol):
         offset: int,
     ) -> list[Event]:
         ...
-
-
-class EventUnitOfWork(Protocol):
-    @property
-    def events(self) -> EventRepository:
-        ...
-
-    async def commit(self) -> None:
-        ...
-
-    async def __aenter__(self) -> "EventUnitOfWork":
-        ...
-
-    async def __aexit__(
-        self,
-        exc_type,
-        exc,
-        tb,
-    ) -> None:
-        ...

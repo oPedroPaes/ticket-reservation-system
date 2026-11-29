@@ -4,35 +4,93 @@ from collections.abc import Callable
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    Query,
+    Response,
+    status,
+)
 
-from app.dependencies import get_uow_factory
+from app.config import Settings
+from app.dependencies import get_settings, get_uow_factory
 from app.infrastructure.database.unit_of_work import UnitOfWork
 from app.modules.reservation.application.create_event import create_event
-from app.modules.reservation.application.dto import CreateEventData
+from app.modules.reservation.application.create_reservation import (
+    create_reservation,
+)
+from app.modules.reservation.application.dto import (
+    CreateEventData,
+    CreateReservationData,
+)
 from app.modules.reservation.application.get_event import get_event
+from app.modules.reservation.application.get_reservation import (
+    get_reservation,
+)
 from app.modules.reservation.application.list_events import list_events
-from app.modules.reservation.domain.exceptions import EventNotFoundError
+from app.modules.reservation.domain.entities import Reservation
+from app.modules.reservation.domain.exceptions import (
+    EventNotFoundError,
+    IdempotencyKeyReusedError,
+    OutOfStockError,
+    RequestInProgressError,
+    ReservationNotFoundError,
+)
 from shared.api.errors import APIError, ErrorCode
 from shared.api.schemas import (
     EventCreate,
     EventListResponse,
     EventResponse,
     PaginationParams,
+    ReservationCreate,
+    ReservationResponse,
+)
+from app.modules.reservation.presentation.idempotency import (
+    get_idempotency_key,
 )
 
-router = APIRouter(tags=["Events"])
+router = APIRouter()
 
 UowFactory = Annotated[
     Callable[[], UnitOfWork],
     Depends(get_uow_factory),
 ]
 
+AppSettings = Annotated[
+    Settings,
+    Depends(get_settings),
+]
+
+IdempotencyKey = Annotated[
+    str,
+    Depends(get_idempotency_key),
+]
+
+
+def _reservation_response(
+    reservation: Reservation,
+) -> ReservationResponse:
+    return ReservationResponse(
+        reservation_id=reservation.id,
+        event_id=reservation.event_id,
+        quantity=reservation.quantity,
+        total_amount=reservation.total_amount,
+        status=reservation.status.value,
+        cancel_reason=(
+            reservation.cancel_reason.value
+            if reservation.cancel_reason is not None
+            else None
+        ),
+        expires_at=reservation.expires_at,
+        created_at=reservation.created_at,
+    )
+
 
 @router.post(
     "/events",
     response_model=EventResponse,
     status_code=status.HTTP_201_CREATED,
+    tags=["Events"],
 )
 async def create_event_endpoint(
     payload: EventCreate,
@@ -54,6 +112,7 @@ async def create_event_endpoint(
 @router.get(
     "/events",
     response_model=EventListResponse,
+    tags=["Events"],
 )
 async def list_events_endpoint(
     pagination: Annotated[PaginationParams, Query()],
@@ -78,6 +137,7 @@ async def list_events_endpoint(
 @router.get(
     "/events/{event_id}",
     response_model=EventResponse,
+    tags=["Events"],
 )
 async def get_event_endpoint(
     event_id: UUID,
@@ -89,3 +149,68 @@ async def get_event_endpoint(
         raise APIError(ErrorCode.EVENT_NOT_FOUND) from exc
 
     return EventResponse.model_validate(event)
+
+
+@router.post(
+    "/reservations",
+    response_model=ReservationResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={200: {"model": ReservationResponse}},
+    tags=["Reservations"],
+)
+async def create_reservation_endpoint(
+    payload: ReservationCreate,
+    idempotency_key: IdempotencyKey,
+    response: Response,
+    uow_factory: UowFactory,
+    settings: AppSettings,
+) -> ReservationResponse:
+    try:
+        result = await create_reservation(
+            CreateReservationData(
+                event_id=payload.event_id,
+                quantity=payload.quantity,
+                idempotency_key=idempotency_key,
+            ),
+            uow_factory,
+            ttl_seconds=settings.reservation_ttl_seconds,
+        )
+
+    except EventNotFoundError as exc:
+        raise APIError(ErrorCode.EVENT_NOT_FOUND) from exc
+
+    except OutOfStockError as exc:
+        raise APIError(ErrorCode.OUT_OF_STOCK) from exc
+
+    except IdempotencyKeyReusedError as exc:
+        raise APIError(ErrorCode.IDEMPOTENCY_KEY_REUSED) from exc
+
+    except RequestInProgressError as exc:
+        raise APIError(ErrorCode.REQUEST_IN_PROGRESS) from exc
+
+    if result.replayed:
+        response.status_code = status.HTTP_200_OK
+        response.headers["Idempotent-Replayed"] = "true"
+
+    return _reservation_response(result.reservation)
+
+
+@router.get(
+    "/reservations/{reservation_id}",
+    response_model=ReservationResponse,
+    tags=["Reservations"],
+)
+async def get_reservation_endpoint(
+    reservation_id: UUID,
+    uow_factory: UowFactory,
+) -> ReservationResponse:
+    try:
+        reservation = await get_reservation(
+            reservation_id,
+            uow_factory,
+        )
+
+    except ReservationNotFoundError as exc:
+        raise APIError(ErrorCode.RESERVATION_NOT_FOUND) from exc
+
+    return _reservation_response(reservation)

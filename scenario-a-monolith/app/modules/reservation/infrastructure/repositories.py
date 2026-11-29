@@ -4,11 +4,23 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.reservation.domain.entities import Event
-from app.modules.reservation.infrastructure.models import EventModel
+from app.modules.reservation.domain.entities import (
+    Event,
+    IdempotencyRecord,
+    Reservation,
+)
+from app.modules.reservation.domain.enums import (
+    CancelReason,
+    ReservationStatus,
+)
+from app.modules.reservation.infrastructure.models import (
+    EventModel,
+    IdempotencyKeyModel,
+    ReservationModel,
+)
 
 
 class PostgresEventRepository:
@@ -91,3 +103,124 @@ class PostgresEventRepository:
             self._to_entity(model)
             for model in result.all()
         ]
+
+
+class PostgresReservationRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    @staticmethod
+    def _to_entity(model: ReservationModel) -> Reservation:
+        return Reservation(
+            id=model.id,
+            event_id=model.event_id,
+            quantity=model.quantity,
+            total_amount=model.total_amount,
+            status=ReservationStatus(model.status),
+            cancel_reason=(
+                CancelReason(model.cancel_reason)
+                if model.cancel_reason is not None
+                else None
+            ),
+            expires_at=model.expires_at,
+            created_at=model.created_at,
+        )
+
+    async def create(
+        self,
+        *,
+        reservation_id: UUID,
+        event_id: UUID,
+        quantity: int,
+        total_amount: Decimal,
+        ttl_seconds: int,
+    ) -> Reservation:
+        model = ReservationModel(
+            id=reservation_id,
+            event_id=event_id,
+            quantity=quantity,
+            total_amount=total_amount,
+            status=ReservationStatus.PENDING_PAYMENT.value,
+            cancel_reason=None,
+            expires_at=(
+                func.now()
+                + func.make_interval(0, 0, 0, 0, 0, 0, ttl_seconds)
+            ),
+        )
+
+        self._session.add(model)
+
+        await self._session.flush()
+        await self._session.refresh(model)
+
+        return self._to_entity(model)
+
+    async def get_by_id(
+        self,
+        reservation_id: UUID,
+    ) -> Reservation | None:
+        model = await self._session.get(
+            ReservationModel,
+            reservation_id,
+        )
+
+        if model is None:
+            return None
+
+        return self._to_entity(model)
+
+
+class PostgresIdempotencyRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def try_lock(
+        self,
+        key: str,
+    ) -> bool:
+        result = await self._session.execute(
+            text("""
+                SELECT pg_try_advisory_xact_lock(
+                    hashtextextended(:key, 0)
+                )
+            """),
+            {"key": key},
+        )
+
+        return result.scalar_one()
+
+    async def get_by_key(
+        self,
+        key: str,
+    ) -> IdempotencyRecord | None:
+        model = await self._session.get(
+            IdempotencyKeyModel,
+            key,
+        )
+
+        if model is None:
+            return None
+
+        return IdempotencyRecord(
+            key=model.key,
+            request_hash=model.request_hash,
+            reservation_id=model.reservation_id,
+            created_at=model.created_at,
+        )
+
+    async def create(
+        self,
+        *,
+        key: str,
+        request_hash: str,
+        reservation_id: UUID,
+    ) -> None:
+        model = IdempotencyKeyModel(
+            key=key,
+            request_hash=request_hash,
+            reservation_id=reservation_id,
+        )
+
+        self._session.add(model)
+
+        await self._session.flush()
