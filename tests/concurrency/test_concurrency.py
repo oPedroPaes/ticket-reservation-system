@@ -152,7 +152,7 @@ async def test_concurrent_purchases(
             for item in accepted
         )
 
-        report = invariant_report()
+        report = await asyncio.to_thread(invariant_report)
 
         assert (
             report["counts"]["reservations"]
@@ -265,7 +265,7 @@ async def test_concurrent_idempotent_purchases(
         16,
     )
 
-    report = invariant_report()
+    report = await asyncio.to_thread(invariant_report)
 
     assert report["counts"]["reservations"] == 1
     assert report["counts"]["idempotency_keys"] == 1
@@ -332,7 +332,7 @@ async def test_concurrent_payments(
     for response in responses:
         assert response.json() == original
 
-    report = invariant_report()
+    report = await asyncio.to_thread(invariant_report)
 
     assert report["counts"]["reservations"] == 1
     assert report["counts"]["payments"] == 1
@@ -397,7 +397,7 @@ async def test_concurrent_cancellations(
         20,
     )
 
-    report = invariant_report()
+    report = await asyncio.to_thread(invariant_report)
 
     assert report["counts"]["payments"] == 0
     assert report["counts"]["tickets"] == 0
