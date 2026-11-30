@@ -306,6 +306,11 @@ def _healthy_metadata(
     return True
 
 
+def healthy_metadata(snapshot: StockSnapshot) -> bool:
+    """Validate stock metadata without performing I/O."""
+    return _healthy_metadata(snapshot)
+
+
 def plan_reconciliation(
     snapshot: StockSnapshot,
     *,

@@ -1,13 +1,14 @@
 # Coordenação de estoque por advisory locks transacionais PostgreSQL.
 
-from typing import Final
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
-STOCK_LOCK_NAMESPACE: Final[int] = 7301
+from shared.postgres.stock_coordination import (
+    STOCK_LOCK_NAMESPACE,
+)
 
 
 class PostgresStockCoordination:

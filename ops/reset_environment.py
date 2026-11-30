@@ -4,7 +4,13 @@ import argparse
 import subprocess
 import sys
 
-from ops.common import compose_command, run_command
+from ops.common import (
+    SUPPORTED_SCENARIOS,
+    capture_command,
+    compose_command,
+    has_redis,
+    run_command,
+)
 
 
 RESET_SQL = """
@@ -54,6 +60,52 @@ COMMIT;
 """
 
 
+def redis_command(
+    compose: list[str],
+    *arguments: str,
+) -> str:
+    return capture_command([
+        *compose,
+        "exec",
+        "-T",
+        "redis",
+        "redis-cli",
+        "--raw",
+        "-n",
+        "0",
+        *arguments,
+    ])
+
+
+def check_redis(compose: list[str]) -> None:
+    response = redis_command(compose, "PING")
+
+    if response != "PONG":
+        raise RuntimeError(
+            f"Unexpected Redis PING response: {response!r}"
+        )
+
+
+def reset_redis(compose: list[str]) -> None:
+    response = redis_command(
+        compose,
+        "FLUSHDB",
+        "SYNC",
+    )
+
+    if response != "OK":
+        raise RuntimeError(
+            f"Unexpected Redis FLUSHDB response: {response!r}"
+        )
+
+    size = redis_command(compose, "DBSIZE")
+
+    if size != "0":
+        raise RuntimeError(
+            f"Redis database is not empty: {size!r}"
+        )
+
+
 def reset_environment(scenario: str) -> None:
     compose = compose_command(scenario)
 
@@ -79,6 +131,10 @@ def reset_environment(scenario: str) -> None:
         "-c",
         "SELECT 1;",
     ])
+
+    if has_redis(scenario):
+        print("Checking Redis...", flush=True)
+        check_redis(compose)
 
     print("Stopping application...", flush=True)
 
@@ -109,7 +165,15 @@ def reset_environment(scenario: str) -> None:
             input_text=RESET_SQL,
         )
 
-    except (OSError, subprocess.CalledProcessError):
+        if has_redis(scenario):
+            print("Resetting Redis...", flush=True)
+            reset_redis(compose)
+
+    except (
+        OSError,
+        RuntimeError,
+        subprocess.CalledProcessError,
+    ):
         print(
             "Reset failed. Application remains stopped.",
             file=sys.stderr,
@@ -139,7 +203,7 @@ def main() -> int:
     parser.add_argument(
         "--scenario",
         required=True,
-        choices=["A"],
+        choices=SUPPORTED_SCENARIOS,
     )
 
     args = parser.parse_args()
@@ -147,7 +211,11 @@ def main() -> int:
     try:
         reset_environment(args.scenario)
 
-    except (OSError, subprocess.CalledProcessError) as exc:
+    except (
+        OSError,
+        RuntimeError,
+        subprocess.CalledProcessError,
+    ) as exc:
         print(
             f"Environment reset failed: {exc}",
             file=sys.stderr,

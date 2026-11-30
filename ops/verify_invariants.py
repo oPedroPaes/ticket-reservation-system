@@ -1,6 +1,7 @@
 # Verifica a integridade dos dados após a estabilização do sistema.
 
 import argparse
+import asyncio
 import json
 import os
 import sys
@@ -11,7 +12,10 @@ from tempfile import NamedTemporaryFile
 import psycopg
 from psycopg.rows import dict_row
 
-from ops.common import connect_database
+from ops.common import (
+    SUPPORTED_SCENARIOS,
+    connect_database,
+)
 from shared.idempotency.reservation_id import (
     calculate_request_hash,
     generate_reservation_id,
@@ -730,7 +734,7 @@ def verify_invariants(
                 collect_cancel_reason_counts(cursor)
             )
 
-    return {
+    report = {
         "scenario": scenario,
         "checked_at": checked_at.isoformat(),
         "expiration_grace_seconds": grace_seconds,
@@ -756,6 +760,25 @@ def verify_invariants(
         "dlq_messages": None,
         "unroutable_messages": None,
     }
+
+    if scenario == "B":
+        from ops.redis_diagnostics import (
+            collect_redis_diagnostics,
+        )
+
+        diagnostics = asyncio.run(
+            collect_redis_diagnostics(events)
+        )
+
+        report["drift"] = diagnostics["drift"]
+
+        violations.extend(
+            diagnostics["violations"]
+        )
+
+        report["redis_diagnostics"] = diagnostics
+
+    return report
 
 def collect_idempotency_violations(cursor) -> list[dict]:
     violations = []
@@ -845,7 +868,7 @@ def main() -> int:
     parser.add_argument(
         "--scenario",
         required=True,
-        choices=["A"],
+        choices=SUPPORTED_SCENARIOS,
     )
 
     parser.add_argument(
@@ -897,6 +920,20 @@ def main() -> int:
         )
 
         return 2
+
+    diagnostics = report.get("redis_diagnostics")
+
+    if (
+        diagnostics is not None
+        and diagnostics["status"] == "inconclusive"
+    ):
+        return 2
+
+    if (
+        diagnostics is not None
+        and diagnostics["status"] != "consistent"
+    ):
+        return 1
 
     return 1 if report["violations"] else 0
 
