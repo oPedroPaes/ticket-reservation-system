@@ -1,0 +1,373 @@
+name: ticket-reservation-scenario-c
+
+# ============================================================
+# Shared application configuration
+# ============================================================
+
+x-app-environment: &app-environment
+  SCENARIO: C
+  APP_HOST: "0.0.0.0"
+  APP_PORT: "8000"
+  UVICORN_WORKERS: "1"
+
+x-app-common: &app-common
+  env_file:
+    - ../common.env
+
+  stop_grace_period: 30s
+  restart: "no"
+  networks: [scenario-network]
+
+x-http-healthcheck: &http-healthcheck
+  test:
+    - CMD
+    - python
+    - -c
+    - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=8)"
+  interval: 10s
+  timeout: 10s
+  retries: 3
+  start_period: 15s
+
+x-reservation-environment: &reservation-environment
+  <<: *app-environment
+  SERVICE_NAME: reservation-service
+  DATABASE_URL: postgresql+psycopg://reservation_user:reservation_local@postgres:5432/reservation_db
+  REDIS_URL: redis://redis:6379/0
+
+x-payment-environment: &payment-environment
+  <<: *app-environment
+  SERVICE_NAME: payment-service
+  DATABASE_URL: postgresql+psycopg://payment_user:payment_local@postgres:5432/payment_db
+
+x-ticket-environment: &ticket-environment
+  <<: *app-environment
+  SERVICE_NAME: ticket-service
+  DATABASE_URL: postgresql+psycopg://ticket_user:ticket_local@postgres:5432/ticket_db
+
+# ============================================================
+# Services
+# ============================================================
+
+services:
+
+  # ==========================================================
+  # Reservation Service
+  # ==========================================================
+
+  reservation-http:
+    <<: *app-common
+
+    image: ticket-reservation-scenario-c-reservation
+
+    build:
+      context: ..
+      dockerfile: scenario-c-microservices/reservation-service/Dockerfile
+
+    environment:
+      <<: *reservation-environment
+      PROCESS_ROLE: http
+
+    ports:
+      - "127.0.0.1:8002:8000"
+
+    cpus: 1
+    mem_limit: 2000000000
+    memswap_limit: 2000000000
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+    healthcheck: *http-healthcheck
+
+  reservation-worker:
+    <<: *app-common
+
+    image: ticket-reservation-scenario-c-reservation
+    pull_policy: never
+
+    command:
+      - python
+      - -m
+      - app.workers.main
+
+    environment:
+      <<: *reservation-environment
+      PROCESS_ROLE: worker
+      AMQP_URL: amqp://reservation_user:reservation_local@rabbitmq:5672/scenario-c
+      AMQP_PREFETCH_COUNT: "20"
+
+    cpus: 0.75
+    mem_limit: 1500000000
+    memswap_limit: 1500000000
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  # ==========================================================
+  # Payment Service
+  # ==========================================================
+
+  payment-http:
+    <<: *app-common
+
+    image: ticket-reservation-scenario-c-payment
+
+    build:
+      context: ..
+      dockerfile: scenario-c-microservices/payment-service/Dockerfile
+
+    environment:
+      <<: *payment-environment
+      PROCESS_ROLE: http
+
+    ports:
+      - "127.0.0.1:8003:8000"
+
+    cpus: 0.5
+    mem_limit: 1000000000
+    memswap_limit: 1000000000
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    healthcheck: *http-healthcheck
+
+  payment-worker:
+    <<: *app-common
+
+    image: ticket-reservation-scenario-c-payment
+    pull_policy: never
+
+    command:
+      - python
+      - -m
+      - app.workers.main
+
+    environment:
+      <<: *payment-environment
+      PROCESS_ROLE: worker
+      AMQP_URL: amqp://payment_user:payment_local@rabbitmq:5672/scenario-c
+      AMQP_PREFETCH_COUNT: "20"
+
+    cpus: 0.75
+    mem_limit: 1500000000
+    memswap_limit: 1500000000
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  # ==========================================================
+  # Ticket Service
+  # ==========================================================
+
+  ticket-http:
+    <<: *app-common
+
+    image: ticket-reservation-scenario-c-ticket
+
+    build:
+      context: ..
+      dockerfile: scenario-c-microservices/ticket-service/Dockerfile
+
+    environment:
+      <<: *ticket-environment
+      PROCESS_ROLE: http
+
+    ports:
+      - "127.0.0.1:8004:8000"
+
+    cpus: 0.5
+    mem_limit: 1000000000
+    memswap_limit: 1000000000
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    healthcheck: *http-healthcheck
+
+  ticket-worker:
+    <<: *app-common
+
+    image: ticket-reservation-scenario-c-ticket
+    pull_policy: never
+
+    command:
+      - python
+      - -m
+      - app.workers.main
+
+    environment:
+      <<: *ticket-environment
+      PROCESS_ROLE: worker
+      AMQP_URL: amqp://ticket_user:ticket_local@rabbitmq:5672/scenario-c
+      AMQP_PREFETCH_COUNT: "20"
+
+    cpus: 0.5
+    mem_limit: 1000000000
+    memswap_limit: 1000000000
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  # ==========================================================
+  # PostgreSQL
+  # ==========================================================
+
+  postgres:
+    image: postgres:17.12-bookworm
+
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_local
+      TZ: UTC
+
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+
+    ports:
+      - "127.0.0.1:5435:5432"
+
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ../infrastructure/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./infrastructure/postgres/init:/docker-entrypoint-initdb.d:ro
+
+    cpus: 2.5
+    mem_limit: 8000000000
+    memswap_limit: 8000000000
+
+    shm_size: 256m
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+
+    stop_grace_period: 30s
+    restart: "no"
+    networks: [scenario-network]
+
+  # ==========================================================
+  # Redis
+  # ==========================================================
+
+  redis:
+    image: redis:7.4.12-bookworm
+
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - 1200mb
+      - --maxmemory-policy
+      - noeviction
+
+    ports:
+      - "127.0.0.1:6381:6379"
+
+    volumes:
+      - redis-data:/data
+
+    cpus: 0.75
+    mem_limit: 2000000000
+    memswap_limit: 2000000000
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "redis-cli ping | grep -qx PONG"
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+    stop_grace_period: 30s
+    restart: "no"
+    networks: [scenario-network]
+
+  # ==========================================================
+  # RabbitMQ
+  # ==========================================================
+
+  rabbitmq:
+    image: rabbitmq:4.2.9-management
+    hostname: rabbitmq
+
+    environment:
+      RABBITMQ_DEFAULT_USER: rabbitmq_admin
+      RABBITMQ_DEFAULT_PASS: rabbitmq_admin_local
+      RABBITMQ_DEFAULT_VHOST: scenario-c
+      TZ: UTC
+
+    ports:
+      - "127.0.0.1:5673:5672"
+      - "127.0.0.1:15673:15672"
+
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+      - ./infrastructure/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+
+    cpus: 0.75
+    mem_limit: 2000000000
+    memswap_limit: 2000000000
+
+    healthcheck:
+      test:
+        - CMD
+        - gosu
+        - rabbitmq
+        - rabbitmq-diagnostics
+        - -q
+        - check_running
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+    stop_grace_period: 30s
+    restart: "no"
+    networks: [scenario-network]
+
+# ============================================================
+# Persistent volumes
+# ============================================================
+
+volumes:
+  postgres-data:
+  redis-data:
+  rabbitmq-data:
+
+# ============================================================
+# Internal network
+# ============================================================
+
+networks:
+  scenario-network:
+    driver: bridge

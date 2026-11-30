@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+sqlalchemy[asyncio]
+psycopg[binary]
+alembic
+pydantic
+pydantic-settings
+python-dotenv
+redis
+aio-pika
