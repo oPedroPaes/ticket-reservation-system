@@ -21,6 +21,7 @@ from app.infrastructure.redis.runtime import create_stock_runtime
 
 from app.presentation.health import router as health_router
 from app.presentation.events import router as events_router
+from app.presentation.reservations import router as reservations_router
 
 from shared.api.exception_handlers import (
     register_exception_handlers,
@@ -96,6 +97,7 @@ def create_app(
 
     api.include_router(health_router)
     api.include_router(events_router, prefix="/api")
+    api.include_router(reservations_router, prefix="/api")
 
     return RequestContextMiddleware(api)
 
