@@ -21,7 +21,7 @@ from shared.api.exception_handlers import (
     register_exception_handlers,
 )
 
-from shared.observability.logging import configure_logging
+from app.observability import configure_scenario_logging
 
 from shared.observability.middleware import (
     RequestContextMiddleware,
@@ -38,7 +38,7 @@ def create_app(
             "Reservation HTTP requires PROCESS_ROLE=http"
         )
 
-    configure_logging(settings.log_level)
+    configure_scenario_logging(settings)
 
     @asynccontextmanager
     async def lifespan(api: FastAPI):

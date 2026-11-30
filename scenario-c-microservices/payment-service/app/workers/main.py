@@ -14,9 +14,9 @@ from app.workers.signals import (
     install_signal_handlers,
 )
 
-from app.workers.supervisor import supervise
+from app.workers.messaging import run_messaging
 
-from shared.observability.logging import configure_logging
+from app.observability import configure_scenario_logging
 
 
 logger = logging.getLogger(__name__)
@@ -45,10 +45,7 @@ async def run_worker(settings: Settings) -> None:
 
         # C3: AMQP consumer.
         # Payment will also receive an Outbox Relay.
-        await supervise(
-            {},
-            stop_event,
-        )
+        await run_messaging(settings, session_factory, stop_event)
 
     finally:
         await engine.dispose()
@@ -62,7 +59,7 @@ async def run_worker(settings: Settings) -> None:
 def main() -> None:
     settings = Settings()
 
-    configure_logging(settings.log_level)
+    configure_scenario_logging(settings)
 
     asyncio.run(run_worker(settings))
 

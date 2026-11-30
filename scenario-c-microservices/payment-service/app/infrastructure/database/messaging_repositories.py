@@ -78,6 +78,25 @@ class PostgresOutboxRepository:
 
         return list(result.all())
 
+
+    async def get_pending_for_update(
+        self,
+    ) -> OutboxEventModel | None:
+        statement = (
+            select(OutboxEventModel)
+            .where(OutboxEventModel.published_at.is_(None))
+            .order_by(
+                OutboxEventModel.created_at.asc(),
+                OutboxEventModel.message_id.asc(),
+            )
+            .limit(1)
+            .with_for_update(skip_locked=True)
+        )
+
+        result = await self._session.execute(statement)
+
+        return result.scalar_one_or_none()
+
     async def mark_published(self, message_id: UUID) -> bool:
         statement = (
             update(OutboxEventModel)

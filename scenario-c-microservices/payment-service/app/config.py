@@ -49,6 +49,18 @@ class Settings(BaseSettings):
     amqp_url: SecretStr | None = None
     amqp_prefetch_count: int = Field(default=20, gt=0)
 
+    amqp_connect_timeout_s: float = Field(default=5, gt=0, allow_inf_nan=False)
+    amqp_publish_timeout_s: float = Field(default=2, gt=0, allow_inf_nan=False)
+    amqp_reconnect_interval_s: float = Field(default=2, gt=0, allow_inf_nan=False)
+    amqp_heartbeat_s: int = Field(default=30, gt=0)
+    worker_shutdown_timeout_s: float = Field(default=10, gt=0, allow_inf_nan=False)
+
+    outbox_poll_interval_ms: int = Field(default=50, gt=0)
+    outbox_batch_size: int = Field(default=100, gt=0)
+    outbox_backoff_initial_s: float = Field(default=1, gt=0, allow_inf_nan=False)
+    outbox_backoff_max_s: float = Field(default=5, gt=0, allow_inf_nan=False)
+
+
     # Payment simulation
     payment_seed: str = Field(min_length=1)
 

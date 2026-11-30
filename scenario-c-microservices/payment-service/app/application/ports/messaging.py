@@ -57,6 +57,12 @@ class OutboxRepository(Protocol):
     ) -> Sequence[OutboxRecord]:
         ...
 
+
+    async def get_pending_for_update(
+        self,
+    ) -> OutboxRecord | None:
+        ...
+
     async def mark_published(
         self,
         message_id: UUID,

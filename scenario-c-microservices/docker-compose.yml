@@ -5,6 +5,15 @@ name: ticket-reservation-scenario-c
 # ============================================================
 
 x-app-environment: &app-environment
+  AMQP_CONNECT_TIMEOUT_S: "5"
+  AMQP_PUBLISH_TIMEOUT_S: "2"
+  AMQP_RECONNECT_INTERVAL_S: "2"
+  AMQP_HEARTBEAT_S: "30"
+  WORKER_SHUTDOWN_TIMEOUT_S: "10"
+  OUTBOX_POLL_INTERVAL_MS: "50"
+  OUTBOX_BATCH_SIZE: "100"
+  OUTBOX_BACKOFF_INITIAL_S: "1"
+  OUTBOX_BACKOFF_MAX_S: "5"
   SCENARIO: C
   APP_HOST: "0.0.0.0"
   APP_PORT: "8000"
@@ -333,6 +342,7 @@ services:
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
       - ./infrastructure/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./infrastructure/rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
 
     cpus: 0.75
     mem_limit: 2000000000
