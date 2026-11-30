@@ -13,6 +13,17 @@ from app.infrastructure.database.connection import (
 
 from app.presentation.health import router as health_router
 
+from app.presentation.payments import router as payments_router
+
+from app.presentation.payment_fault import (
+    router as payment_fault_router,
+)
+
+from app.infrastructure.messaging.runtime import (
+    create_uow_factory,
+)
+
+
 from shared.api.exception_handlers import (
     register_exception_handlers,
 )
@@ -47,6 +58,11 @@ def create_app(
                 create_session_factory(engine)
             )
 
+            api.state.uow_factory = create_uow_factory(
+                settings,
+                api.state.session_factory,
+            )
+
             yield
 
         finally:
@@ -63,6 +79,9 @@ def create_app(
     register_exception_handlers(api)
 
     api.include_router(health_router)
+    api.include_router(payments_router, prefix="/api")
+    api.include_router(payment_fault_router)
+
 
     return RequestContextMiddleware(api)
 

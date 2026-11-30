@@ -42,11 +42,17 @@ class EventConsumer:
         *,
         service_name: str,
         handler: EventHandler,
+        concurrency: int = 1,
     ) -> None:
         self._channel = channel
         self._publisher = publisher
         self._queue_name = SERVICE_QUEUES[service_name]
         self._handler = handler
+
+        if type(concurrency) is not int or concurrency < 1:
+            raise ValueError("Concurrency must be a positive integer")
+
+        self._concurrency = concurrency
 
     def _validate(self, message) -> IntegrationEvent:
         try:
@@ -66,6 +72,9 @@ class EventConsumer:
 
             if message.content_type != "application/json":
                 raise ValueError("Invalid content type")
+
+            if message.delivery_mode != 2:
+                raise ValueError("Message must be persistent")
 
             if message.message_id != str(event.message_id):
                 raise ValueError("Message ID mismatch")
@@ -212,40 +221,87 @@ class EventConsumer:
             robust=True,
         )
 
-        async with queue.iterator(no_ack=False) as iterator:
-            while not stop_event.is_set():
-                receive = asyncio.create_task(
-                    anext(iterator)
-                )
+        stopping = asyncio.create_task(stop_event.wait())
 
-                stopping = asyncio.create_task(
-                    stop_event.wait()
-                )
+        receive = None
 
+        active: set[asyncio.Task] = set()
+
+        try:
+            async with queue.iterator(no_ack=False) as iterator:
                 try:
-                    done, _ = await asyncio.wait(
-                        {receive, stopping},
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
+                    while not stop_event.is_set():
+                        if (
+                            receive is None
+                            and len(active) < self._concurrency
+                        ):
+                            receive = asyncio.create_task(
+                                anext(iterator)
+                            )
 
-                    if receive in done:
-                        message = receive.result()
-                    else:
-                        break
+                        waiting = active | {stopping}
+
+                        if receive is not None:
+                            waiting.add(receive)
+
+                        done, _ = await asyncio.wait(
+                            waiting,
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+
+                        completed = done & active
+
+                        for task in completed:
+                            active.remove(task)
+                            task.result()
+
+                        if receive is not None and receive in done:
+                            message = receive.result()
+                            receive = None
+
+                            if stop_event.is_set():
+                                await message.nack(requeue=True)
+
+                            else:
+                                active.add(
+                                    asyncio.create_task(
+                                        self.process(message)
+                                    )
+                                )
+
+                        if stopping in done:
+                            break
 
                 finally:
-                    for task in (receive, stopping):
-                        if not task.done():
-                            task.cancel()
+                    if receive is not None:
+                        if not receive.done():
+                            receive.cancel()
 
-                    await asyncio.gather(
-                        receive,
-                        stopping,
-                        return_exceptions=True,
-                    )
+                        result = await asyncio.gather(
+                            receive,
+                            return_exceptions=True,
+                        )
 
-                if stop_event.is_set():
-                    await message.nack(requeue=True)
-                    break
+                        if not isinstance(result[0], BaseException):
+                            message = result[0]
 
-                await self.process(message)
+                            if not message.processed:
+                                await message.nack(requeue=True)
+
+            # Encerrar intake e aguardar as entregas
+            # admitidas. O supervisor define o prazo.
+            if active:
+                await asyncio.gather(*active)
+
+        finally:
+            stopping.cancel()
+
+            for task in active:
+                if not task.done():
+                    task.cancel()
+
+            await asyncio.gather(
+                stopping,
+                *active,
+                return_exceptions=True,
+            )

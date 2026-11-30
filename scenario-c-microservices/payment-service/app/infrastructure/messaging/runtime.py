@@ -5,7 +5,6 @@ from app.infrastructure.database.unit_of_work import UnitOfWork
 
 from shared.messaging.connection import AMQPConnection
 from shared.messaging.consumer import EventConsumer
-from shared.messaging.inbox import TransactionalInboxHandler
 from shared.messaging.publisher import ConfirmedPublisher
 
 from shared.messaging.outbox_relay import OutboxRelay
@@ -51,22 +50,14 @@ def create_consumer(
     settings: Settings,
     amqp: AMQPConnection,
     publisher: ConfirmedPublisher,
-    session_factory,
-    handlers,
+    handler,
 ) -> EventConsumer:
-    handler = TransactionalInboxHandler(
-        uow_factory=create_uow_factory(
-            settings,
-            session_factory,
-        ),
-        handlers=handlers,
-    )
-
     return EventConsumer(
         amqp.consumer_channel,
         publisher,
         service_name=settings.service_name,
         handler=handler,
+        concurrency=settings.amqp_prefetch_count,
     )
 
 

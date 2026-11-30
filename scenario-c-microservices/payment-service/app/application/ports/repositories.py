@@ -43,6 +43,10 @@ class PaymentRepository(Protocol):
         ...
 
 
+    async def reject_approved(self, reservation_id: UUID) -> bool:
+        ...
+
+
 class PaymentFaultRepository(Protocol):
     async def get_mode(self) -> PaymentFaultMode:
         ...
@@ -73,6 +77,12 @@ class PaymentUnitOfWork(Protocol):
 
     @property
     def payment_fault(self) -> PaymentFaultRepository:
+        ...
+
+    async def lock_reservation(self, reservation_id: UUID) -> None:
+        ...
+
+    async def current_time(self) -> datetime:
         ...
 
     async def commit(self) -> None:

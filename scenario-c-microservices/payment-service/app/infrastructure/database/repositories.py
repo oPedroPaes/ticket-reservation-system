@@ -111,6 +111,22 @@ class PostgresPaymentRepository:
         return self._to_entity(model)
 
 
+    async def reject_approved(self, reservation_id: UUID) -> bool:
+        statement = (
+            update(PaymentModel)
+            .where(
+                PaymentModel.reservation_id == reservation_id,
+                PaymentModel.status == PaymentStatus.APPROVED.value,
+            )
+            .values(status=PaymentStatus.REJECTED.value)
+            .returning(PaymentModel.id)
+        )
+
+        result = await self._session.execute(statement)
+
+        return result.scalar_one_or_none() is not None
+
+
 class PostgresPaymentFaultRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session

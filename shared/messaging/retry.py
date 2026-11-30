@@ -5,6 +5,7 @@ from shared.messaging.routing import (
     DOMAIN_EXCHANGE,
     RETURN_EXCHANGE,
     RETRY_DELAYS,
+    retry_queue_name,
 )
 
 
@@ -34,6 +35,42 @@ def retry_count(message) -> int:
     return value
 
 
+def validate_retry_death(
+    message,
+    *,
+    queue_name: str,
+    count: int,
+) -> None:
+    deaths = message.headers.get("x-death")
+
+    if not isinstance(deaths, list) or len(deaths) != 1:
+        raise PermanentMessageError(
+            "Invalid retry dead-letter history"
+        )
+
+    entry = deaths[0]
+
+    if not isinstance(entry, dict):
+        raise PermanentMessageError(
+            "Invalid dead-letter entry"
+        )
+
+    expected_queue = retry_queue_name(
+        queue_name,
+        RETRY_DELAYS[count - 1],
+    )
+
+    if (
+        entry.get("queue") != expected_queue
+        or entry.get("reason") != "expired"
+        or type(entry.get("count")) is not int
+        or entry["count"] != 1
+    ):
+        raise PermanentMessageError(
+            "Retry dead-letter history mismatch"
+        )
+
+
 def original_routing_key(
     message,
     *,
@@ -52,6 +89,11 @@ def original_routing_key(
                 "Unexpected original route on initial message"
             )
 
+        if "x-death" in message.headers:
+            raise PermanentMessageError(
+                "Unexpected dead-letter history on initial message"
+            )
+
         route = message.routing_key
 
     elif message.exchange == RETURN_EXCHANGE:
@@ -64,6 +106,12 @@ def original_routing_key(
             raise PermanentMessageError(
                 "Incorrect retry destination"
             )
+
+        validate_retry_death(
+            message,
+            queue_name=queue_name,
+            count=count,
+        )
 
         route = message.headers.get(
             ORIGINAL_ROUTE_HEADER

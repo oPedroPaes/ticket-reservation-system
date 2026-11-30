@@ -6,6 +6,9 @@ from uuid import UUID
 
 
 class InboxRepository(Protocol):
+    async def exists(self, message_id: UUID) -> bool:
+        ...
+
     async def try_register(
         self,
         message_id: UUID,

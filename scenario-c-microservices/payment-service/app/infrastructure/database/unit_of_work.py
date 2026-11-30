@@ -1,4 +1,6 @@
 import logging
+from datetime import datetime
+from uuid import UUID
 from types import TracebackType
 from typing import Self
 
@@ -22,6 +24,8 @@ from app.infrastructure.database.messaging_repositories import (
 
 
 logger = logging.getLogger(__name__)
+
+PAYMENT_LOCK_NAMESPACE = 7302
 
 
 class UnitOfWork:
@@ -107,6 +111,29 @@ class UnitOfWork:
             raise
 
         return self
+
+    async def lock_reservation(
+        self,
+        reservation_id: UUID,
+    ) -> None:
+        await self.session.execute(
+            text(
+                "SELECT pg_advisory_xact_lock("
+                "CAST(:namespace AS INTEGER), "
+                "hashtext(:reservation_id))"
+            ),
+            {
+                "namespace": PAYMENT_LOCK_NAMESPACE,
+                "reservation_id": str(reservation_id),
+            },
+        )
+
+    async def current_time(self) -> datetime:
+        result = await self.session.execute(
+            text("SELECT clock_timestamp()")
+        )
+
+        return result.scalar_one()
 
     async def commit(self) -> None:
         await self.session.commit()

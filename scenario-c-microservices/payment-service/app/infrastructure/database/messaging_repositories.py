@@ -22,6 +22,15 @@ class PostgresInboxRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    async def exists(self, message_id: UUID) -> bool:
+        statement = select(ProcessedEventModel.message_id).where(
+            ProcessedEventModel.message_id == message_id
+        )
+
+        result = await self._session.execute(statement)
+
+        return result.scalar_one_or_none() is not None
+
     async def try_register(self, message_id: UUID) -> bool:
         statement = (
             insert(ProcessedEventModel)

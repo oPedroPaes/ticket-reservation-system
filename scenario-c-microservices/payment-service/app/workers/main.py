@@ -5,6 +5,12 @@ import logging
 
 from app.config import Settings
 
+from app.application.event_handler import PaymentEventHandler
+
+from app.infrastructure.messaging.runtime import (
+    create_uow_factory,
+)
+
 from app.infrastructure.database.connection import (
     create_engine,
     create_session_factory,
@@ -37,15 +43,25 @@ async def run_worker(settings: Settings) -> None:
     try:
         session_factory = create_session_factory(engine)
 
+        handler = PaymentEventHandler(
+            uow_factory=create_uow_factory(
+                settings,
+                session_factory,
+            ),
+            config=settings.payment_config(),
+        )
+
         logger.info(
-            "%s worker initialized; "
-            "business tasks are not implemented yet",
+            "%s worker initialized",
             settings.service_name,
         )
 
-        # C3: AMQP consumer.
-        # Payment will also receive an Outbox Relay.
-        await run_messaging(settings, session_factory, stop_event)
+        await run_messaging(
+            settings,
+            session_factory,
+            stop_event,
+            handler=handler,
+        )
 
     finally:
         await engine.dispose()
