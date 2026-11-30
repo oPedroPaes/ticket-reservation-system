@@ -31,6 +31,8 @@ COPY --chown=app:app shared/ /app/shared/
 COPY --chown=app:app scenario-c-microservices/reservation-service/app/ /app/app/
 COPY --chown=app:app scenario-c-microservices/reservation-service/migrations/ /app/migrations/
 
+COPY --chown=app:app scenario-c-microservices/reservation-service/alembic.ini /app/alembic.ini
+
 USER app
 
 EXPOSE 8000

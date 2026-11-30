@@ -1,0 +1,36 @@
+# Interfaces das dependências externas utilizadas pelos casos de uso.
+
+from datetime import datetime
+from decimal import Decimal
+from typing import Protocol
+from uuid import UUID
+
+from app.domain.entities import Event
+
+
+class EventRepository(Protocol):
+    async def create(
+        self,
+        *,
+        event_id: UUID,
+        name: str,
+        description: str,
+        event_date: datetime,
+        capacity: int,
+        price: Decimal,
+    ) -> Event:
+        ...
+
+    async def get_by_id(
+        self,
+        event_id: UUID,
+    ) -> Event | None:
+        ...
+
+    async def list(
+        self,
+        *,
+        limit: int,
+        offset: int,
+    ) -> list[Event]:
+        ...
