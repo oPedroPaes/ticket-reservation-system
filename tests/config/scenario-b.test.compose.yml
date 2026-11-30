@@ -1,0 +1,17 @@
+services:
+  app:
+    ports: !override
+      - "127.0.0.1:18000:8000"
+
+    environment:
+      RESERVATION_TTL_SECONDS: "${TEST_RESERVATION_TTL:-60}"
+      EXPIRATION_GRACE_SECONDS: "${TEST_EXPIRATION_GRACE:-10}"
+      EXPIRER_INTERVAL_SECONDS: "${TEST_EXPIRER_INTERVAL:-5}"
+
+  postgres:
+    ports: !override
+      - "127.0.0.1:15433:5432"
+
+  redis:
+    ports: !override
+      - "127.0.0.1:16380:6379"

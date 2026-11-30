@@ -1,0 +1,1 @@
+# Módulo responsável pelo gerenciamento das reservas.

@@ -1,0 +1,132 @@
+# Resultados das operações de estoque Redis
+
+from enum import IntEnum
+
+
+class InitializeStockResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+    STALE_GENERATION = -4
+    STOCK_RECONCILING = -2
+
+    INITIALIZED = 1
+    ALREADY_INITIALIZED = 2
+
+
+class ReserveStockResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+    STALE_GENERATION = -4
+    MARKER_CONFLICT = -3
+    STOCK_RECONCILING = -2
+    STOCK_NOT_INITIALIZED = -1
+
+    OUT_OF_STOCK = 0
+    RESERVED = 1
+    ALREADY_RESERVED = 2
+
+class FinalizeHoldResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+    STALE_GENERATION = -4
+    MARKER_CONFLICT = -3
+    STOCK_RECONCILING = -2
+    STOCK_NOT_INITIALIZED = -1
+
+    HOLD_NOT_FOUND = 0
+    FINALIZED = 1
+
+class RollbackStockResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+    STALE_GENERATION = -4
+    MARKER_CONFLICT = -3
+    STOCK_RECONCILING = -2
+    STOCK_NOT_INITIALIZED = -1
+
+    NOTHING_TO_ROLLBACK = 0
+    ROLLED_BACK = 1
+
+class AuthorizeReleaseResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+    STALE_GENERATION = -4
+    MARKER_CONFLICT = -3
+    STOCK_RECONCILING = -2
+    STOCK_NOT_INITIALIZED = -1
+
+    AUTHORIZED = 1
+    ALREADY_AUTHORIZED = 2
+
+class CompensateStockResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+    STALE_GENERATION = -4
+    MARKER_CONFLICT = -3
+    STOCK_RECONCILING = -2
+    STOCK_NOT_INITIALIZED = -1
+
+    AUTHORIZATION_NOT_FOUND = 0
+    COMPENSATED = 1
+    ALREADY_COMPENSATED = 2
+
+class AcquireLeaseResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+    STALE_GENERATION = -4
+    LEASE_LOST = -3
+
+    BUSY = 0
+    ACQUIRED = 1
+
+
+class ReleaseLeaseResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+    STALE_GENERATION = -4
+    LEASE_LOST = -3
+
+    NOT_FOUND = 0
+    RELEASED = 1
+
+
+class ReadStockSnapshotResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+    STALE_GENERATION = -4
+    LEASE_LOST = -3
+
+    READ = 1
+
+
+class ReconcileStockResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+    STALE_GENERATION = -4
+    LEASE_LOST = -3
+    SNAPSHOT_CHANGED = -2
+    MARKER_CONFLICT = -1
+
+    NOT_CONFIRMED = 0
+    OBSERVED = 1
+    CONFIRMED = 2
+    PUBLISHED = 3
+    RESET = 4
+
+
+class ClaimCycleWindowResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+
+    BUSY = 0
+    CLAIMED = 1
+
+
+class InspectStockResult(IntEnum):
+    INVALID_ARGUMENT = -6
+    INCONSISTENT_STATE = -5
+
+    STOCK_RECONCILING = -2
+    STOCK_NOT_INITIALIZED = -1
+
+    READY = 1

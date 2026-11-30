@@ -1,0 +1,1 @@
+# Entidades, regras e contratos do domínio de reservas.

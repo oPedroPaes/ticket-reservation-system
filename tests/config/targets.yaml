@@ -21,3 +21,20 @@ A:
     ticket: "/api/tickets/{ticket_id}"
 
     payment_fault: "/test/payment-fault"
+
+B:
+  base_url: http://127.0.0.1:8001
+  routes:
+    health: /health
+    events: /api/events
+    event: /api/events/{event_id}
+    purchases: /api/purchases
+    reservations: /api/reservations
+    reservation: /api/reservations/{reservation_id}
+    cancel_reservation: /api/reservations/{reservation_id}/cancel
+    payments: /api/payments
+    payment: /api/payments/{payment_id}
+    reservation_payment: /api/reservations/{reservation_id}/payment
+    tickets: /api/reservations/{reservation_id}/tickets
+    ticket: /api/tickets/{ticket_id}
+    payment_fault: /test/payment-fault
