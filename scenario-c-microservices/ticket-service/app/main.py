@@ -13,6 +13,13 @@ from app.infrastructure.database.connection import (
 
 from app.presentation.health import router as health_router
 
+from app.presentation.tickets import router as tickets_router
+
+from app.infrastructure.database.unit_of_work import (
+    UnitOfWork,
+)
+
+
 from shared.api.exception_handlers import (
     register_exception_handlers,
 )
@@ -47,6 +54,14 @@ def create_app(
                 create_session_factory(engine)
             )
 
+            def uow_factory() -> UnitOfWork:
+                return UnitOfWork(
+                    api.state.session_factory,
+                    settings,
+                )
+
+            api.state.uow_factory = uow_factory
+
             yield
 
         finally:
@@ -63,6 +78,7 @@ def create_app(
     register_exception_handlers(api)
 
     api.include_router(health_router)
+    api.include_router(tickets_router, prefix="/api")
 
     return RequestContextMiddleware(api)
 

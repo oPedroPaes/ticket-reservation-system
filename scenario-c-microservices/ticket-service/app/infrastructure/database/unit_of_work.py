@@ -1,4 +1,5 @@
 import logging
+from uuid import UUID
 from types import TracebackType
 from typing import Self
 
@@ -19,6 +20,8 @@ from app.infrastructure.database.messaging_repositories import (
 
 
 logger = logging.getLogger(__name__)
+
+TICKET_LOCK_NAMESPACE = 7303
 
 
 class UnitOfWork:
@@ -92,6 +95,22 @@ class UnitOfWork:
             raise
 
         return self
+
+    async def lock_reservation(
+        self,
+        reservation_id: UUID,
+    ) -> None:
+        await self.session.execute(
+            text(
+                "SELECT pg_advisory_xact_lock("
+                "CAST(:namespace AS INTEGER), "
+                "hashtext(:reservation_id))"
+            ),
+            {
+                "namespace": TICKET_LOCK_NAMESPACE,
+                "reservation_id": str(reservation_id),
+            },
+        )
 
     async def commit(self) -> None:
         await self.session.commit()

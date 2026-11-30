@@ -65,4 +65,5 @@ def create_consumer(
         publisher,
         service_name=settings.service_name,
         handler=handler,
+        concurrency=settings.amqp_prefetch_count,
     )

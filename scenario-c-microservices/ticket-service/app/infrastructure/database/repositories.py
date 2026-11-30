@@ -4,11 +4,15 @@ from collections.abc import Sequence
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.dto import CreateTicketData
 from app.domain.entities import Ticket
 from app.domain.enums import TicketStatus
+from app.domain.exceptions import (
+    ValidationCodeCollisionError,
+)
 from app.infrastructure.database.models import TicketModel
 
 
@@ -44,14 +48,47 @@ class PostgresTicketRepository:
             for ticket in tickets
         ]
 
-        self._session.add_all(models)
+        try:
+            async with self._session.begin_nested():
+                self._session.add_all(models)
 
-        await self._session.flush()
+                await self._session.flush()
 
-        return [
-            self._to_entity(model)
-            for model in models
-        ]
+                created = [
+                    self._to_entity(model)
+                    for model in models
+                ]
+
+        except IntegrityError as exc:
+            sqlstate = getattr(
+                exc.orig,
+                "sqlstate",
+                None,
+            )
+
+            diagnostic = getattr(
+                exc.orig,
+                "diag",
+                None,
+            )
+
+            constraint = getattr(
+                diagnostic,
+                "constraint_name",
+                None,
+            )
+
+            if (
+                sqlstate == "23505"
+                and constraint == "uq_tickets_validation_code"
+            ):
+                raise ValidationCodeCollisionError(
+                    "Ticket validation code collision"
+                ) from exc
+
+            raise
+
+        return created
 
     async def get_by_id(
         self,

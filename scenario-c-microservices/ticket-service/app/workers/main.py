@@ -5,6 +5,11 @@ import logging
 
 from app.config import Settings
 
+
+from app.application.event_handler import (
+    handle_reservation_confirmed,
+)
+
 from app.infrastructure.database.connection import (
     create_engine,
     create_session_factory,
@@ -38,14 +43,18 @@ async def run_worker(settings: Settings) -> None:
         session_factory = create_session_factory(engine)
 
         logger.info(
-            "%s worker initialized; "
-            "business tasks are not implemented yet",
+            "%s worker initialized",
             settings.service_name,
         )
 
-        # C3: AMQP consumer.
-        # Payment will also receive an Outbox Relay.
-        await run_messaging(settings, session_factory, stop_event)
+        await run_messaging(
+            settings,
+            session_factory,
+            stop_event,
+            handlers={
+                "ReservationConfirmed": handle_reservation_confirmed,
+            },
+        )
 
     finally:
         await engine.dispose()

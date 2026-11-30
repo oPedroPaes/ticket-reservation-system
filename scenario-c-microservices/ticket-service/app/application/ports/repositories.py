@@ -41,6 +41,12 @@ class TicketUnitOfWork(Protocol):
     def tickets(self) -> TicketRepository:
         ...
 
+    async def lock_reservation(
+        self,
+        reservation_id: UUID,
+    ) -> None:
+        ...
+
     async def commit(self) -> None:
         ...
 
