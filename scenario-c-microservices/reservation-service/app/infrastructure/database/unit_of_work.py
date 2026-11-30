@@ -21,6 +21,14 @@ from app.infrastructure.database.messaging_repositories import (
 )
 
 
+from app.infrastructure.database.inventory_guard import (
+    PostgresInventoryGuard,
+)
+from app.infrastructure.database.stock_coordination import (
+    PostgresStockCoordination,
+)
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -63,6 +71,14 @@ class UnitOfWork:
     @property
     def inbox(self) -> PostgresInboxRepository:
         return PostgresInboxRepository(self.session)
+
+    @property
+    def inventory(self) -> PostgresInventoryGuard:
+        return PostgresInventoryGuard(self.session)
+
+    @property
+    def stock_coordination(self) -> PostgresStockCoordination:
+        return PostgresStockCoordination(self.session)
 
     async def __aenter__(self) -> Self:
         if self._session is not None:

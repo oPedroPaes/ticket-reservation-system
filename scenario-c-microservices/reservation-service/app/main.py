@@ -15,7 +15,12 @@ from app.infrastructure.redis.connection import (
     create_redis_client,
 )
 
+from app.infrastructure.database.unit_of_work import UnitOfWork
+
+from app.infrastructure.redis.runtime import create_stock_runtime
+
 from app.presentation.health import router as health_router
+from app.presentation.events import router as events_router
 
 from shared.api.exception_handlers import (
     register_exception_handlers,
@@ -54,6 +59,21 @@ def create_app(
                     create_session_factory(engine)
                 )
 
+                def uow_factory() -> UnitOfWork:
+                    return UnitOfWork(
+                        api.state.session_factory,
+                        settings,
+                    )
+
+                stock = create_stock_runtime(
+                    settings=settings,
+                    redis_client=redis_client,
+                    uow_factory=uow_factory,
+                )
+
+                api.state.uow_factory = uow_factory
+                api.state.stock_reconciler = stock.reconciler
+                api.state.redis_inventory_guard = stock.guard
                 api.state.redis_client = redis_client
 
                 yield
@@ -75,6 +95,7 @@ def create_app(
     register_exception_handlers(api)
 
     api.include_router(health_router)
+    api.include_router(events_router, prefix="/api")
 
     return RequestContextMiddleware(api)
 

@@ -10,6 +10,10 @@ from app.application.ports.messaging import (
 )
 
 
+from app.application.ports.inventory_guard import InventoryGuard
+from app.application.ports.stock_coordination import StockCoordination
+
+
 class EventUnitOfWork(Protocol):
     @property
     def events(self) -> EventRepository:
@@ -45,4 +49,12 @@ class ReservationUnitOfWork(EventUnitOfWork, Protocol):
 
     @property
     def inbox(self) -> InboxRepository:
+        ...
+
+    @property
+    def inventory(self) -> InventoryGuard:
+        ...
+
+    @property
+    def stock_coordination(self) -> StockCoordination:
         ...

@@ -19,6 +19,11 @@ from app.workers.signals import (
 )
 
 from app.workers.messaging import run_messaging
+from app.workers.reconciler import run_reconciler
+from app.workers.supervisor import supervise
+
+from app.infrastructure.database.unit_of_work import UnitOfWork
+from app.infrastructure.redis.runtime import create_stock_runtime
 
 from app.observability import configure_scenario_logging
 
@@ -45,14 +50,41 @@ async def run_worker(settings: Settings) -> None:
             session_factory = create_session_factory(engine)
 
             logger.info(
-                "%s worker initialized; "
-                "business tasks are not implemented yet",
+                "%s worker initialized",
                 settings.service_name,
             )
 
-            # C3: AMQP consumer and Outbox Relay.
-            # C4/C8: stock reconciler and reservation expirer.
-            await run_messaging(settings, session_factory, stop_event)
+            def uow_factory() -> UnitOfWork:
+                return UnitOfWork(
+                    session_factory,
+                    settings,
+                )
+
+            stock = create_stock_runtime(
+                settings=settings,
+                redis_client=redis_client,
+                uow_factory=uow_factory,
+            )
+
+            await supervise(
+                {
+                    "messaging": run_messaging(
+                        settings,
+                        session_factory,
+                        stop_event,
+                    ),
+                    "stock-reconciler": run_reconciler(
+                        stock.reconciler,
+                        stock.schedule,
+                        settings,
+                        stop_event,
+                    ),
+                },
+                stop_event,
+                shutdown_timeout=(
+                    settings.worker_shutdown_timeout_s
+                ),
+            )
 
         finally:
             await redis_client.aclose()
