@@ -5,6 +5,13 @@ import logging
 
 from app.config import Settings
 
+
+from app.application.event_handler import (
+    ReservationEventHandler,
+)
+
+from app.workers.expirer import run_expirer
+
 from app.infrastructure.database.connection import (
     create_engine,
     create_session_factory,
@@ -66,12 +73,24 @@ async def run_worker(settings: Settings) -> None:
                 uow_factory=uow_factory,
             )
 
+            handler = ReservationEventHandler(
+                uow_factory=uow_factory,
+                redis_inventory=stock.guard,
+            )
+
             await supervise(
                 {
                     "messaging": run_messaging(
                         settings,
                         session_factory,
                         stop_event,
+                        handler=handler,
+                    ),
+                    "expirer": run_expirer(
+                        uow_factory,
+                        settings,
+                        stop_event,
+                        redis_inventory=stock.guard,
                     ),
                     "stock-reconciler": run_reconciler(
                         stock.reconciler,

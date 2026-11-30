@@ -40,6 +40,14 @@ class OutboxRecord(Protocol):
 
 
 class OutboxRepository(Protocol):
+    async def has_event(
+        self,
+        *,
+        aggregate_id: UUID,
+        routing_key: str,
+    ) -> bool:
+        ...
+
     async def add(
         self,
         *,

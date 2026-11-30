@@ -26,6 +26,8 @@ from app.application.get_reservation import get_reservation
 
 from app.application.purchase import purchase
 
+from app.application.cancel_reservation import cancel_reservation
+
 from app.application.ports.unit_of_work import (
     ReservationUnitOfWork,
 )
@@ -43,6 +45,7 @@ from app.domain.entities import Reservation
 from app.domain.exceptions import (
     EventNotFoundError,
     IdempotencyKeyReusedError,
+    InvalidStateTransitionError,
     OutOfStockError,
     RequestInProgressError,
     ReservationNotFoundError,
@@ -210,3 +213,39 @@ async def get_reservation_endpoint(
     return _reservation_response(
         reservation
     )
+
+
+@router.post(
+    "/reservations/{reservation_id}/cancel",
+    response_model=ReservationResponse,
+    status_code=status.HTTP_200_OK,
+    tags=["Reservations"],
+)
+async def cancel_reservation_endpoint(
+    reservation_id: UUID,
+    uow_factory: UowFactory,
+    redis_inventory: RedisInventoryDependency,
+) -> ReservationResponse:
+    bind_context(reservation_id=reservation_id)
+
+    correlation_id = resolve_correlation_id()
+
+    try:
+        reservation = await cancel_reservation(
+            reservation_id,
+            uow_factory,
+            redis_inventory=redis_inventory,
+            correlation_id=correlation_id,
+        )
+
+    except ReservationNotFoundError as exc:
+        raise APIError(
+            ErrorCode.RESERVATION_NOT_FOUND
+        ) from exc
+
+    except InvalidStateTransitionError as exc:
+        raise APIError(
+            ErrorCode.INVALID_STATE_TRANSITION
+        ) from exc
+
+    return _reservation_response(reservation)

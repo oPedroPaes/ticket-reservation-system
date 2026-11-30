@@ -25,9 +25,8 @@ async def run_messaging(
     session_factory,
     stop_event: asyncio.Event,
     *,
-    handlers=None,
+    handler=None,
 ) -> None:
-    handlers = handlers or {}
 
     while not stop_event.is_set():
         amqp = create_amqp_connection(settings)
@@ -67,13 +66,12 @@ async def run_messaging(
 
             tasks = {}
 
-            if handlers:
+            if handler is not None:
                 consumer = create_consumer(
                     settings,
                     amqp,
                     publisher,
-                    session_factory,
-                    handlers,
+                    handler,
                 )
 
                 tasks["consumer"] = consumer.run(
@@ -90,7 +88,7 @@ async def run_messaging(
                 stop_event
             )
 
-            if not handlers:
+            if handler is None:
                 logger.info(
                     "Consumer disabled: no business handlers registered"
                 )

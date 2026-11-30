@@ -37,6 +37,25 @@ class PostgresOutboxRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
+    async def has_event(
+        self,
+        *,
+        aggregate_id: UUID,
+        routing_key: str,
+    ) -> bool:
+        statement = (
+            select(OutboxEventModel.message_id)
+            .where(
+                OutboxEventModel.aggregate_id == aggregate_id,
+                OutboxEventModel.routing_key == routing_key,
+            )
+            .limit(1)
+        )
+
+        result = await self._session.execute(statement)
+
+        return result.scalar_one_or_none() is not None
+
     async def add(
         self,
         *,
