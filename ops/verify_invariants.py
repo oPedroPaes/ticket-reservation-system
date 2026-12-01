@@ -662,6 +662,10 @@ def verify_invariants(
         interval_seconds,
     )
 
+    if scenario == "C":
+        from ops.scenario_c.stabilization import verify_c
+        return verify_c(grace_seconds, interval_seconds)
+
     with connect_database(scenario) as connection:
         with connection.cursor(
             row_factory=dict_row,
@@ -920,6 +924,12 @@ def main() -> int:
         )
 
         return 2
+
+    stabilization = report.get("stabilization_diagnostics")
+    if stabilization is not None:
+        if stabilization["status"] == "inconclusive":
+            return 2
+        return 0 if stabilization["status"] == "consistent" and not report["violations"] else 1
 
     diagnostics = report.get("redis_diagnostics")
 

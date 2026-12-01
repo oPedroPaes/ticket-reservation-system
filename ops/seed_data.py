@@ -428,6 +428,15 @@ def seed_data(
         price,
     )
 
+    if scenario == "C":
+        from ops.scenario_c.seed import seed_c
+        from ops.scenario_c.operational_lock import OperationalError
+        try:
+            seed_c(manifest, output)
+        except Exception as exc:
+            raise OperationalError(f"Scenario C seed failed: {exc}") from exc
+        return
+
     output = output.resolve()
 
     temporary_path = None

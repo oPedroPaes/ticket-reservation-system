@@ -1,0 +1,21 @@
+# Only for the isolated C9 administrative acceptance; do not use in measurements.
+services:
+  reservation-http:
+    ports: !override
+      - "127.0.0.1:28002:8000"
+  payment-http:
+    ports: !override
+      - "127.0.0.1:28003:8000"
+  ticket-http:
+    ports: !override
+      - "127.0.0.1:28004:8000"
+  postgres:
+    ports: !override
+      - "127.0.0.1:25435:5432"
+  redis:
+    ports: !override
+      - "127.0.0.1:26381:6379"
+  rabbitmq:
+    ports: !override
+      - "127.0.0.1:25673:5672"
+      - "127.0.0.1:25674:15672"

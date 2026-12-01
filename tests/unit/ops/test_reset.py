@@ -288,7 +288,7 @@ def test_main_failure():
 def test_main_invalid_scenario():
     with patch(
         "sys.argv",
-        ["reset_environment", "--scenario", "C"],
+        ["reset_environment", "--scenario", "D"],
     ):
         with pytest.raises(SystemExit) as exc:
             main()
