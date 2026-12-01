@@ -13,6 +13,7 @@ async def parallel_requests(
     requests,
 ):
     gate = asyncio.Event()
+    semaphore = asyncio.Semaphore(50)
 
     limits = httpx.Limits(
         max_connections=50,
@@ -20,7 +21,6 @@ async def parallel_requests(
     )
 
     async with httpx.AsyncClient(
-        base_url=scenario_client.base_url,
         timeout=10.0,
         limits=limits,
         trust_env=False,
@@ -29,11 +29,12 @@ async def parallel_requests(
         async def execute(method, path, kwargs):
             await gate.wait()
 
-            return await client.request(
-                method,
-                path,
-                **kwargs,
-            )
+            async with semaphore:
+                return await client.request(
+                    method,
+                    path,
+                    **kwargs,
+                )
 
         tasks = [
             asyncio.create_task(
@@ -47,7 +48,7 @@ async def parallel_requests(
         try:
             return await asyncio.wait_for(
                 asyncio.gather(*tasks),
-                timeout=30,
+                timeout=120,
             )
 
         finally:
@@ -101,7 +102,7 @@ async def test_concurrent_purchases(
 
         requests.append((
             "POST",
-            scenario_client.routes["purchases"],
+            scenario_client.url("purchases"),
             {
                 "json": {
                     "event_id": event["id"],
@@ -123,6 +124,8 @@ async def test_concurrent_purchases(
 
     for response in responses:
         if response.status_code in (201, 202):
+            assert response.status_code == (202 if scenario_client.scenario == "C" else 201)
+            assert response.json()["status"] == ("PENDING_PAYMENT" if scenario_client.scenario == "C" else "CONFIRMED")
             accepted.append(response.json())
 
         elif response.status_code == 409:
@@ -145,37 +148,19 @@ async def test_concurrent_purchases(
         requests_count - expected_accepted
     )
 
-    # A e B possuem conclusão síncrona.
-    if scenario_client.scenario in ("A", "B"):
-        assert all(
-            item["status"] == "CONFIRMED"
-            for item in accepted
-        )
-
-        report = await asyncio.to_thread(invariant_report)
-
-        assert (
-            report["counts"]["reservations"]
-            == expected_accepted
-        )
-
-        assert (
-            report["counts"]["payments"]
-            == expected_accepted
-        )
-
-        assert (
-            report["counts"]["idempotency_keys"]
-            == expected_accepted
-        )
-
-        assert (
-            report["counts"]["tickets"]
-            == expected_accepted * quantity
-        )
-
-        assert report["overbooking"] == 0
-        assert report["violations"] == []
+    report = await asyncio.to_thread(invariant_report)
+    assert report["counts"]["reservations"] == expected_accepted
+    assert report["counts"]["payments"] == expected_accepted
+    assert report["counts"]["idempotency_keys"] == expected_accepted
+    assert report["counts"]["tickets"] == expected_accepted * quantity
+    assert report["overbooking"] == 0
+    assert report["violations"] == []
+    for item in accepted:
+        terminal = scenario_client.get_reservation(item["reservation_id"])
+        assert terminal.status_code == 200
+        assert terminal.json()["status"] == "CONFIRMED"
+        tickets = scenario_client.get_reservation_tickets(item["reservation_id"])
+        assert tickets.status_code == 200 and len(tickets.json()) == quantity
 
     assert_stock(
         scenario_client,
@@ -184,7 +169,7 @@ async def test_concurrent_purchases(
     )
 
 
-@pytest.mark.ab_only
+@pytest.mark.all
 async def test_concurrent_idempotent_purchases(
     scenario_client,
     seeded_events,
@@ -200,7 +185,7 @@ async def test_concurrent_idempotent_purchases(
     requests = [
         (
             "POST",
-            scenario_client.routes["purchases"],
+            scenario_client.url("purchases"),
             {
                 "json": {
                     "event_id": event["id"],
@@ -211,7 +196,7 @@ async def test_concurrent_idempotent_purchases(
                 },
             },
         )
-        for _ in range(30)
+        for _ in range(50)
     ]
 
     responses = await parallel_requests(
@@ -224,8 +209,9 @@ async def test_concurrent_idempotent_purchases(
         for response in responses
     )
 
-    assert statuses[201] == 1
-    assert set(statuses) <= {200, 201, 409}
+    created = 202 if scenario_client.scenario == "C" else 201
+    assert statuses[created] == 1
+    assert set(statuses) <= {200, created, 409}
 
     reservation_ids = set()
 
@@ -251,6 +237,8 @@ async def test_concurrent_idempotent_purchases(
     assert len(reservation_ids) == 1
 
     reservation_id = reservation_ids.pop()
+    if scenario_client.scenario == "C":
+        await asyncio.to_thread(invariant_report)
 
     reservation = scenario_client.get_reservation(
         reservation_id
@@ -299,7 +287,7 @@ async def test_concurrent_payments(
     requests = [
         (
             "POST",
-            scenario_client.routes["payments"],
+            scenario_client.url("payments"),
             {
                 "json": {
                     "reservation_id": reservation_id,
@@ -363,11 +351,7 @@ async def test_concurrent_cancellations(
 
     reservation_id = response.json()["reservation_id"]
 
-    path = scenario_client.routes[
-        "cancel_reservation"
-    ].format(
-        reservation_id=reservation_id
-    )
+    path = scenario_client.url("cancel_reservation", reservation_id=reservation_id)
 
     responses = await parallel_requests(
         scenario_client,
@@ -430,18 +414,14 @@ async def test_payment_racing_with_cancellation(
 
     reservation_id = response.json()["reservation_id"]
 
-    cancel_path = scenario_client.routes[
-        "cancel_reservation"
-    ].format(
-        reservation_id=reservation_id
-    )
+    cancel_path = scenario_client.url("cancel_reservation", reservation_id=reservation_id)
 
     payment, cancellation = await parallel_requests(
         scenario_client,
         [
             (
                 "POST",
-                scenario_client.routes["payments"],
+                scenario_client.url("payments"),
                 {
                     "json": {
                         "reservation_id": reservation_id,

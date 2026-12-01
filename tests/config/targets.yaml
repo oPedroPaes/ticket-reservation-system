@@ -38,3 +38,21 @@ B:
     tickets: /api/reservations/{reservation_id}/tickets
     ticket: /api/tickets/{ticket_id}
     payment_fault: /test/payment-fault
+
+C:
+  services:
+    reservation: http://127.0.0.1:8002
+    payment: http://127.0.0.1:8003
+    ticket: http://127.0.0.1:8004
+  routes:
+    health: {path: /health, service: reservation}
+    events: {path: /api/events, service: reservation}
+    event: {path: "/api/events/{event_id}", service: reservation}
+    purchases: {path: /api/purchases, service: reservation}
+    reservation: {path: "/api/reservations/{reservation_id}", service: reservation}
+    cancel_reservation: {path: "/api/reservations/{reservation_id}/cancel", service: reservation}
+    payment: {path: "/api/payments/{payment_id}", service: payment}
+    reservation_payment: {path: "/api/reservations/{reservation_id}/payment", service: payment}
+    tickets: {path: "/api/reservations/{reservation_id}/tickets", service: ticket}
+    ticket: {path: "/api/tickets/{ticket_id}", service: ticket}
+    payment_fault: {path: /test/payment-fault, service: payment}
