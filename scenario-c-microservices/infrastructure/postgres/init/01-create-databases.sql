@@ -40,6 +40,10 @@ CREATE ROLE ops_user
     NOCREATEROLE
     NOREPLICATION;
 
+-- Permite observar sessões dos microsserviços durante os experimentos.
+-- Não concede privilégios adicionais aos usuários das aplicações.
+GRANT pg_read_all_stats TO ops_user;
+
 -- ============================================================
 -- Databases
 -- ============================================================

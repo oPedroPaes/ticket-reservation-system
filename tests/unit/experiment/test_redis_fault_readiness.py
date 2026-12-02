@@ -1,9 +1,11 @@
+from contextlib import contextmanager
 from types import SimpleNamespace
 from urllib.error import HTTPError
 
 import pytest
 
 from tests.experiment.faults import operational_probes
+from tests.experiment.faults.guards import GuardError
 from tests.experiment.faults.operational_docker import (
     OperationalDocker,
 )
@@ -32,6 +34,11 @@ def probes_c(monkeypatch):
 
     project = "ticket-reservation-scenario-c"
 
+    revisions = {
+        role: (("rev1",),)
+        for role in ("reservation", "payment", "ticket")
+    }
+
     identity = SimpleNamespace(
         spec=SimpleNamespace(
             scenario="C",
@@ -41,7 +48,7 @@ def probes_c(monkeypatch):
 
     env = SimpleNamespace(
         containers=records,
-        revisions={"reservation": ("rev1",)},
+        revisions=revisions,
         redis_id="a" * 40,
         preflight=lambda broker: None,
     )
@@ -66,63 +73,126 @@ def probes_c(monkeypatch):
         ),
     )
 
+    observed = dict(revisions)
+
+    @contextmanager
+    def connect(scenario, *, database):
+        assert scenario == "C"
+
+        def execute(sql):
+            if sql.startswith("SELECT current_database"):
+                return SimpleNamespace(
+                    fetchone=lambda: (
+                        f"{database}_db", "ops_user"
+                    ),
+                )
+
+            if sql.startswith("SELECT version_num"):
+                return SimpleNamespace(
+                    fetchall=lambda: list(
+                        observed[database]
+                    ),
+                )
+
+            return None
+
+        yield SimpleNamespace(execute=execute)
+
+    monkeypatch.setattr(
+        operational_probes,
+        "connect_database",
+        connect,
+    )
+
     probes = OperationalProbes(identity)
 
     monkeypatch.setattr(
         probes,
         "_http_ready",
-        unavailable_http,
+        lambda: None,
     )
 
-    return identity, probes, records, env
-
-
-def test_full_preparation_rejects_http_503(probes_c):
-    _, probes, records, _ = probes_c
-
-    with pytest.raises(HTTPError):
-        probes.proof(records)
-
-
-def test_redis_intervention_does_not_require_http_health(probes_c):
-    identity, probes, records, _ = probes_c
+    monkeypatch.setattr(
+        probes,
+        "redis_identity",
+        lambda records: "b" * 40,
+    )
 
     docker = OperationalDocker(
         identity,
         probes,
         execute=lambda *args: "",
+    )
+
+    return docker, probes, records, env, observed
+
+
+def test_full_preparation_rejects_http_503(
+    probes_c, monkeypatch
+):
+    _, probes, records, _, _ = probes_c
+
+    monkeypatch.setattr(
+        probes, "_http_ready", unavailable_http
+    )
+
+    with pytest.raises(HTTPError):
+        probes.proof(records)
+
+
+def test_redis_intervention_requires_previous_preflight(
+    probes_c,
+):
+    docker, _, records, _, _ = probes_c
+
+    with pytest.raises(GuardError):
+        docker._intervention_proof("redis", records)
+
+
+def test_redis_intervention_uses_fresh_identity(
+    probes_c, monkeypatch
+):
+    docker, probes, records, env, _ = probes_c
+
+    probes.proof(records)
+
+    monkeypatch.setattr(
+        probes, "_http_ready", unavailable_http
+    )
+
+    def forbidden(*args):
+        pytest.fail("Preflight repetido durante a intervenção")
+
+    monkeypatch.setattr(env, "preflight", forbidden)
+    monkeypatch.setattr(
+        operational_probes, "Broker", forbidden
     )
 
     result = docker._intervention_proof(
         "redis", records
     )
 
-    assert result["redis_id"] == "a" * 40
-
-    assert result["revisions"] == {
-        "reservation": ("rev1",)
-    }
+    assert result["redis_id"] == "b" * 40
+    assert result["revisions"] == env.revisions
 
 
-def test_other_interventions_preserve_http_check(probes_c):
-    identity, probes, records, _ = probes_c
+def test_other_interventions_preserve_http_check(
+    probes_c, monkeypatch
+):
+    docker, probes, records, _, _ = probes_c
 
-    docker = OperationalDocker(
-        identity,
-        probes,
-        execute=lambda *args: "",
+    monkeypatch.setattr(
+        probes, "_http_ready", unavailable_http
     )
 
     with pytest.raises(HTTPError):
-        docker._intervention_proof(
-            "postgres", records
-        )
+        docker._intervention_proof("postgres", records)
 
 
-def test_redis_intervention_still_requires_broker_identity(
+def test_preparation_still_requires_broker_readiness(
     probes_c, monkeypatch
 ):
-    identity, probes, records, _ = probes_c
+    _, probes, records, _, _ = probes_c
 
     monkeypatch.setattr(
         operational_probes,
@@ -132,43 +202,50 @@ def test_redis_intervention_still_requires_broker_identity(
         ),
     )
 
-    docker = OperationalDocker(
-        identity,
-        probes,
-        execute=lambda *args: "",
-    )
-
-    from tests.experiment.faults.guards import GuardError
-
-    with pytest.raises(
-        GuardError, match="RabbitMQ consumers not ready"
-    ):
-        docker._intervention_proof(
-            "redis", records
-        )
+    with pytest.raises(GuardError):
+        probes.proof(records)
 
 
-def test_redis_intervention_still_requires_container_identity(
+def test_redis_intervention_rejects_changed_container(
     probes_c,
 ):
-    identity, probes, records, env = probes_c
+    docker, probes, records, _, _ = probes_c
 
-    env.containers = {
+    probes.proof(records)
+
+    changed = {
         **records,
         "redis": {"Id": "unexpected-container"},
     }
 
-    docker = OperationalDocker(
-        identity,
+    with pytest.raises(GuardError):
+        docker._intervention_proof("redis", changed)
+
+
+def test_redis_intervention_rejects_changed_revision(
+    probes_c,
+):
+    docker, probes, records, _, observed = probes_c
+
+    probes.proof(records)
+    observed["reservation"] = (("unexpected",),)
+
+    with pytest.raises(GuardError):
+        docker._intervention_proof("redis", records)
+
+
+def test_fast_and_full_proof_agree(probes_c, monkeypatch):
+    docker, probes, records, _, _ = probes_c
+
+    full = probes.proof(records)
+
+    monkeypatch.setattr(
         probes,
-        execute=lambda *args: "",
+        "redis_identity",
+        lambda records: full["redis_id"],
     )
 
-    from tests.experiment.faults.guards import GuardError
+    fast = docker._intervention_proof("redis", records)
 
-    with pytest.raises(
-        GuardError, match="Operational identity differs"
-    ):
-        docker._intervention_proof(
-            "redis", records
-        )
+    assert fast == full
+    assert fast["revisions"]["reservation"] == (("rev1",),)

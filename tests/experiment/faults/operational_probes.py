@@ -24,6 +24,7 @@ class OperationalProbes:
     def __init__(self, identity):
         self.identity = identity
         self.spec = identity.spec
+        self._c_preflight = None
 
     def _exec(self, records, service, *args):
         return command(
@@ -146,6 +147,63 @@ class OperationalProbes:
                     f"Application not healthy: {service}",
                 )
 
+    def _redis_fault_proof_c(self, records):
+        """Revalida as identidades relevantes sem repetir o preflight."""
+
+        require(
+            self._c_preflight is not None,
+            "Preparação completa de C não registrada.",
+        )
+
+        ids = {
+            service: row["Id"]
+            for service, row in records.items()
+        }
+
+        require(
+            ids == self._c_preflight["container_ids"],
+            "Identidade dos contêineres alterada.",
+        )
+
+        revisions = {}
+
+        for role in ("reservation", "payment", "ticket"):
+            with connect_database("C", database=role) as conn:
+                conn.execute("SET TRANSACTION READ ONLY")
+                conn.execute(
+                    "SET LOCAL statement_timeout = '2000ms'"
+                )
+
+                database, user = conn.execute(
+                    "SELECT current_database(), current_user"
+                ).fetchone()
+
+                require(
+                    database == f"{role}_db"
+                    and user == "ops_user",
+                    "Identidade PostgreSQL inválida.",
+                )
+
+                # Preserva a representação utilizada pelo
+                # preflight operacional: tupla de registros.
+                revisions[role] = tuple(
+                    conn.execute(
+                        "SELECT version_num "
+                        "FROM public.alembic_version "
+                        "ORDER BY version_num"
+                    ).fetchall()
+                )
+
+        require(
+            revisions == self._c_preflight["revisions"],
+            "Revisões PostgreSQL alteradas.",
+        )
+
+        return {
+            "revisions": revisions,
+            "redis_id": self.redis_identity(records),
+        }
+
     def proof(self, records, *, require_http=True):
         """Valida a identidade e a infraestrutura do ambiente.
 
@@ -155,6 +213,9 @@ class OperationalProbes:
         """
 
         if self.spec.scenario == "C":
+            if not require_http:
+                return self._redis_fault_proof_c(records)
+
             expected = Target(self.spec.project, False)
 
             require(
@@ -200,6 +261,15 @@ class OperationalProbes:
 
         if require_http:
             self._http_ready()
+
+        if self.spec.scenario == "C":
+            self._c_preflight = {
+                "container_ids": {
+                    service: row["Id"]
+                    for service, row in records.items()
+                },
+                "revisions": dict(result["revisions"]),
+            }
 
         return result
 

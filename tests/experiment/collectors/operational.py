@@ -222,12 +222,18 @@ def postgres_rows(scenario, *, connect=connect_database):
                 "xact_commit, xact_rollback, deadlocks "
                 "FROM pg_stat_database "
                 "WHERE datname = current_database()"
+                + (
+                    " AND pg_has_role("
+                    "current_user, 'pg_read_all_stats', 'USAGE')"
+                    if role else ""
+                )
             ).fetchone()
 
             require(
                 counters is not None
                 and len(counters) == 4,
-                "Missing PostgreSQL counters",
+                "Contadores PostgreSQL ausentes ou "
+                "permissão de monitoramento insuficiente",
             )
 
             database, committed, rolled_back, deadlocks = counters
