@@ -110,9 +110,36 @@ class ExperimentRunner:
         self._fault_thread.start()
 
     def execute(self) -> str:
+        # A publicação do estado terminal sucede a gravação das evidências.
+        try:
+            state = self._execute()
+            if state == "finished":
+                self.rec.set_state(state)
+            return state
+        except Exception as exc:
+            message = f"Falha na finalização: {type(exc).__name__}: {exc}"
+            print(message, file=sys.stderr)
+            result = self.rec.manifest.get("result")
+            if isinstance(result, dict):
+                result["run_state"] = "invalid_instrumental"
+            try:
+                self.rec.add_error(message)
+            except Exception as persist_error:
+                print(f"Falha ao registrar erro: {persist_error}", file=sys.stderr)
+            try:
+                if self.rec.status["state"] not in (
+                    "failed", "failed_preparation", "invalid_instrumental"
+                ):
+                    self.rec.set_state("invalid_instrumental", message)
+            except Exception as persist_error:
+                print(f"Falha ao registrar estado: {persist_error}", file=sys.stderr)
+            return "invalid_instrumental"
+
+    def _execute(self) -> str:
         rec, cfg = self.rec, self.cfg
         collectors_started = False
         stab: StabilizationResult | None = None
+        stab_t0: float | None = None
         verify_result: VerifyResult | None = None
         load: LoadOutcome | None = None
         final_state = "failed"
@@ -249,7 +276,6 @@ class ExperimentRunner:
                     final_state = "invalid_instrumental"
                     return final_state
 
-            rec.set_state("finished")
             final_state = "finished"
             return final_state
         except Exception as exc:
@@ -282,7 +308,7 @@ class ExperimentRunner:
                     self.steps.stop_collectors()
                 except Exception as exc:
                     rec.add_error(f"coletores: {exc}")
-            self._persist(stab, verify_result, load, final_state)
+            self._persist(stab, verify_result, load, final_state, stab_t0)
 
     def _mark_timeline(self, stab: StabilizationResult, offset_base: float) -> None:
         tl = self.timeline
@@ -298,32 +324,44 @@ class ExperimentRunner:
             except TimelineError as exc:
                 tl.note(f"{event} nao registrado: {exc}")
 
-    def _persist(self, stab, verify_result, load, final_state) -> None:
+    def _persist(self, stab, verify_result, load, final_state, stab_t0) -> None:
         d = self.rec.run_dir
-        try:
-            if self.timeline is not None:
-                write_json_atomic(d / "fault_timeline.json", self.timeline.to_dict())
-            if verify_result is not None:
-                write_json_atomic(d / "verify_invariants.json",
-                                  {"exit_code": verify_result.exit_code, "report": verify_result.report,
-                                   "error": verify_result.error})
-            resources = d / "container_resources.json"
-            if resources.exists():
-                payload = json.loads(resources.read_text(encoding="utf-8"))
-                self.rec.manifest["images"] = payload["images"]
-                self.rec.manifest["resource_limits"] = payload["resource_limits"]
-            self.rec.manifest["result"] = {
-                "run_state": final_state,
-                "stabilization": None if stab is None else {
-                    "state": stab.state, "observations": len(stab.observations),
-                    "first_consistent_offset_s": stab.first_consistent_offset_s,
-                    "confirmed_offset_s": stab.confirmed_offset_s, "overbooking_seen": stab.overbooking_seen},
-                "final_verify_exit_code": None if verify_result is None else verify_result.exit_code,
-                "load_exit_code": None if load is None else load.exit_code,
+        if self.timeline is not None:
+            write_json_atomic(d / "fault_timeline.json", self.timeline.to_dict())
+        if verify_result is not None:
+            write_json_atomic(d / "verify_invariants.json",
+                              {"exit_code": verify_result.exit_code, "report": verify_result.report,
+                               "error": verify_result.error})
+        resources = d / "container_resources.json"
+        if resources.exists():
+            payload = json.loads(resources.read_text(encoding="utf-8"))
+            self.rec.manifest["images"] = payload["images"]
+            self.rec.manifest["resource_limits"] = payload["resource_limits"]
+        stabilization = None
+        if stab is not None:
+            offset = (stab_t0 - load.t0_monotonic
+                      if stab_t0 is not None and load is not None
+                      and load.t0_monotonic is not None else None)
+            after_measure = (offset + stab.confirmed_offset_s - self.plan.measure_end_s
+                             if offset is not None and stab.confirmed_offset_s is not None else None)
+            stabilization = {
+                "state": stab.state, "observations": len(stab.observations),
+                "first_consistent_offset_s": stab.first_consistent_offset_s,
+                "confirmed_offset_s": stab.confirmed_offset_s,
+                "overbooking_seen": stab.overbooking_seen,
+                "violations_seen": stab.violations_seen,
+                "deadline_s": stab.deadline_s,
+                "offset_origin": "post_load_observation_start",
+                "observation_start_load_offset_s": offset,
+                "confirmed_since_measure_end_s": after_measure,
             }
-            write_json_atomic(d / "manifest.json", self.rec.manifest)
-        except Exception as exc:                      # persistencia parcial nunca mascara o resultado
-            print(f"[runner] falha ao persistir resultado parcial: {exc}", file=sys.stderr)
+        self.rec.manifest["result"] = {
+            "run_state": final_state,
+            "stabilization": stabilization,
+            "final_verify_exit_code": None if verify_result is None else verify_result.exit_code,
+            "load_exit_code": None if load is None else load.exit_code,
+        }
+        write_json_atomic(d / "manifest.json", self.rec.manifest)
 
 
 # --------------------------------------------------------------------------------------

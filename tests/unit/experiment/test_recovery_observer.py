@@ -259,3 +259,20 @@ def test_result_after_deadline_cannot_confirm(
     assert result.confirmed_s is None
     assert result.within_threshold is None
     assert result.samples == 1
+
+
+def test_early_drift_then_contention_is_not_proof_of_nonconvergence(tmp_path):
+    bad = {"e1": observation(drift=-3)}
+    busy = {"e1": observation(error="POSTGRES_EVENT_LOCK_BUSY")}
+    result = run(tmp_path, [bad] + [busy] * 100)
+    assert result.state == "inconclusive"
+    assert result.last_eligible_conclusive_s == pytest.approx(0.1)
+    assert result.contention_samples == result.inconclusive_samples
+    assert result.within_threshold is None
+
+
+def test_persistent_drift_observed_after_threshold(tmp_path):
+    result = run(tmp_path, [{"e1": observation(drift=-3)}] * 100)
+    assert result.state == "not_converged"
+    assert result.last_eligible_conclusive_s >= 30
+    assert result.within_threshold is None

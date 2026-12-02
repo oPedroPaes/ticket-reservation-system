@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from datetime import datetime, timezone
 from typing import Callable
@@ -35,7 +36,12 @@ class FaultTimeline:
         if event in self.marks:
             raise TimelineError(f"{event} ja registrado")
         off = (self._clock() - self._t0) if offset_s is None else offset_s
+        if type(off) not in (int, float) or not math.isfinite(off) or off < 0:
+            raise TimelineError("Offset temporal inválido")
         prev = [self.marks[e]["offset_s"] for e in EVENTS[:EVENTS.index(event)] if e in self.marks]
+        later = [self.marks[e]["offset_s"] for e in EVENTS[EVENTS.index(event)+1:] if e in self.marks]
+        if later and off > min(later):
+            raise TimelineError(f"{event} posterior a um evento subsequente")
         if prev and off < max(prev):
             raise TimelineError(f"{event} anterior a um evento precedente")
         self.marks[event] = {"offset_s": off, "utc": datetime.now(timezone.utc).isoformat()}

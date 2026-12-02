@@ -378,3 +378,17 @@ def test_late_consistent_observation_does_not_converge():
     assert result.state != CONVERGED
     assert result.confirmed_offset_s is None
     assert len(result.observations) == 1
+
+
+@pytest.mark.parametrize("offset", [-1, float("nan"), float("inf"), True])
+def test_timeline_rejects_invalid_offsets(offset):
+    tl = FaultTimeline("f", None, t0_monotonic=0)
+    with pytest.raises(TimelineError):
+        tl.mark("intervention_start", offset_s=offset)
+
+
+def test_timeline_rejects_retroactive_inversion():
+    tl = FaultTimeline("f", None, t0_monotonic=0)
+    tl.mark("restore_start", offset_s=10)
+    with pytest.raises(TimelineError):
+        tl.mark("unavailability_confirmed", offset_s=11)

@@ -45,11 +45,15 @@ def compute_run_metrics(purchases: Sequence[Mapping], requests: Sequence[Mapping
     canc = [r for r in originals if r["outcome_class"] == cl.CANCELLED]
 
     # vazao: conclusoes observadas NA janela (qualquer coorte) e proporcao de conclusao da coorte
-    def completed_in_window(r) -> bool:
-        return r["e2e_latency_ms"] is not None and w0 <= r["start_offset_ms"] + r["e2e_latency_ms"] < w1
-
-    confirmed_in_window = sum(1 for r in purchases if r["attempt_kind"] == "original"
-                              and r["outcome_class"] == cl.CONFIRMED and completed_in_window(r))
+    # A primeira confirmação observada por operação lógica conta uma única vez,
+    # mesmo quando a tentativa original falhou e uma duplicata a concluiu.
+    first_confirmations = {}
+    for r in purchases:
+        if r["outcome_class"] == cl.CONFIRMED and r["e2e_latency_ms"] is not None:
+            index = r["operation_index"]
+            end = r["start_offset_ms"] + r["e2e_latency_ms"]
+            first_confirmations[index] = min(first_confirmations.get(index, end), end)
+    confirmed_in_window = sum(w0 <= end < w1 for end in first_confirmations.values())
     # Contabiliza respostas HTTP recebidas na janela, de qualquer coorte.
     # Erros de transporte sem resposta não entram neste numerador.
     post_responses = sum(

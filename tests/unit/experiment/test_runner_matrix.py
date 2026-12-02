@@ -359,3 +359,51 @@ def test_verified_container_resources_in_manifest(tmp_path):
     manifest = json.loads((d / "manifest.json").read_text())
     assert manifest["images"] == payload["images"]
     assert manifest["resource_limits"] == payload["resource_limits"]
+
+
+@pytest.mark.parametrize("artifact", ["manifest.json", "verify_invariants.json"])
+def test_final_artifact_failure_never_reports_finished(tmp_path, monkeypatch, artifact):
+    from tests.experiment import runner as module
+
+    r, _, d = make_runner(tmp_path, profile="perf_u50_high")
+    original = module.write_json_atomic
+
+    def fail(path, payload, **kw):
+        if path.name == artifact:
+            raise OSError("disk failure")
+        return original(path, payload, **kw)
+
+    monkeypatch.setattr(module, "write_json_atomic", fail)
+    assert r.execute() == "invalid_instrumental"
+    assert json.loads((d / "run_status.json").read_text())["state"] == "invalid_instrumental"
+    manifest = json.loads((d / "manifest.json").read_text())
+    assert any("disk failure" in error for error in manifest["errors"])
+    assert (manifest.get("result") or {}).get("run_state") != "finished"
+
+
+def test_final_status_failure_preserves_invalid_state(tmp_path, monkeypatch):
+    from tests.experiment import manifest as module
+
+    r, _, d = make_runner(tmp_path, profile="perf_u50_high")
+    original = module.write_json_atomic
+
+    def fail(path, payload, **kw):
+        if path.name == "run_status.json" and payload["state"] == "finished":
+            raise OSError("status write failed")
+        return original(path, payload, **kw)
+
+    monkeypatch.setattr(module, "write_json_atomic", fail)
+    assert r.execute() == "invalid_instrumental"
+    assert json.loads((d / "run_status.json").read_text())["state"] == "invalid_instrumental"
+    assert json.loads((d / "manifest.json").read_text())["result"]["run_state"] == "invalid_instrumental"
+
+
+def test_stabilization_records_both_temporal_references(tmp_path):
+    r, _, d = make_runner(tmp_path, profile="perf_u50_high")
+    assert r.execute() == "finished"
+    s = json.loads((d / "manifest.json").read_text())["result"]["stabilization"]
+    assert s["offset_origin"] == "post_load_observation_start"
+    assert s["confirmed_since_measure_end_s"] == pytest.approx(
+        s["observation_start_load_offset_s"] + s["confirmed_offset_s"] - r.plan.measure_end_s
+    )
+    assert s["deadline_s"] == 180

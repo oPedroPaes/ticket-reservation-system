@@ -108,7 +108,8 @@ def test_inconclusive_recovery_invalidates_measurement():
     runtime = runtime_for_cleanup(
         SimpleNamespace(
             finish=lambda: SimpleNamespace(
-                state="inconclusive"
+                state="inconclusive", samples=0,
+                contention_samples=0, conclusive_samples=0,
             )
         ),
         SimpleNamespace(
@@ -139,3 +140,16 @@ def test_all_cleanup_errors_preserved():
 
     assert "recovery failed" in str(exc.value)
     assert "collector failed" in str(exc.value)
+
+
+def test_contention_only_inconclusive_recovery_preserves_run():
+    calls = []
+    runtime = runtime_for_cleanup(
+        SimpleNamespace(finish=lambda: SimpleNamespace(
+            state="inconclusive", samples=85,
+            contention_samples=67, conclusive_samples=18,
+        )),
+        SimpleNamespace(stop=lambda: calls.append("stop")),
+    )
+    runtime.stop_collectors()
+    assert calls == ["stop"]

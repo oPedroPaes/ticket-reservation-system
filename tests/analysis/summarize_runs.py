@@ -46,6 +46,61 @@ def _read_requests(path: Path) -> list[dict]:
     return out
 
 
+def redis_recovery_summary(run: Path, manifest: dict) -> dict | None:
+    """Resume a recuperação do estoque, sem usar estabilização pós-carga como H3."""
+    fault = manifest["profile"].get("fault") or {}
+    if fault.get("name") != "redis_restart":
+        return None
+    row = {
+        "run": run.name, "scenario": manifest["scenario"],
+        "profile": manifest["profile"]["name"], "repetition": manifest["repetition"],
+        "official": manifest.get("official"), "scope": "redis_stock",
+        "evidence_state": "missing", "state": None, "threshold_s": 30.0,
+        "observation_deadline_s": None, "first_consistent_s": None,
+        "confirmed_s": None, "within_threshold": None,
+        "samples": None, "conclusive_samples": None, "inconclusive_samples": None,
+        "contention_samples": None, "last_eligible_conclusive_s": None,
+        "restore_to_ready_observed_s": None, "restore_to_stock_confirmation_s": None,
+        "violations_seen": None, "error": None,
+    }
+    path = run / "redis_recovery_result.json"
+    if not path.exists():
+        return row
+    try:
+        payload = json.loads(path.read_text())
+        result = payload["result"]
+        if (payload.get("error") is not None or payload["scenario"] != manifest["scenario"]
+                or result["scope"] != "redis_stock" or result["threshold_s"] != 30.0
+                or result["state"] not in ("converged", "not_converged", "inconclusive", "violation")):
+            raise ValueError("Resultado Redis incompatível ou com erro de observação")
+        confirmed = result["confirmed_s"]
+        first = result["first_consistent_s"]
+        for value in (confirmed, first):
+            if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
+                raise ValueError("Tempo de recuperação inválido")
+        expected = confirmed <= 30.0 if confirmed is not None and result["state"] != "violation" else None
+        if result["within_threshold"] is not expected:
+            raise ValueError("Classificação H3 inconsistente")
+        if result["state"] == "converged" and (confirmed is None or first is None or first > confirmed):
+            raise ValueError("Confirmação Redis incompleta")
+        for key in ("samples", "conclusive_samples", "inconclusive_samples"):
+            if type(result[key]) is not int or result[key] < 0:
+                raise ValueError("Contagem de observações inválida")
+        if result["samples"] != result["conclusive_samples"] + result["inconclusive_samples"]:
+            raise ValueError("Contagem de observações divergente")
+        for key in ("state", "observation_deadline_s", "first_consistent_s", "confirmed_s",
+                    "within_threshold", "samples", "conclusive_samples", "inconclusive_samples",
+                    "contention_samples", "last_eligible_conclusive_s", "violations_seen"):
+            row[key] = result.get(key)
+        for key in ("restore_to_ready_observed_s", "restore_to_stock_confirmation_s"):
+            row[key] = payload.get(key)
+        row["evidence_state"] = "recorded"
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        row["evidence_state"] = "invalid"
+        row["error"] = str(exc)
+    return row
+
+
 def collect(results_dir: Path, only_official: bool = False):
     results, excluded, per_run = {}, [], {}
     candidates = {}
@@ -55,6 +110,11 @@ def collect(results_dir: Path, only_official: bool = False):
             status = json.loads((d / "run_status.json").read_text())["state"]
         except (OSError, ValueError):
             excluded.append({"run": d.name, "reason": "manifest/run_status ausente ou invalido"})
+            continue
+        recorded_state = (manifest.get("result") or {}).get("run_state")
+        if status == "finished" and (recorded_state not in (None, "finished")
+                                     or (manifest.get("official") and recorded_state != "finished")):
+            excluded.append({"run": d.name, "reason": "estado final divergente do manifesto"})
             continue
         if status != "finished":
             excluded.append({"run": d.name, "reason": f"estado {status}"})
@@ -75,6 +135,9 @@ def collect(results_dir: Path, only_official: bool = False):
         m["integrity"] = {"final_verify_exit_code": (manifest.get("result") or {}).get("final_verify_exit_code"),
                           "stabilization": ((manifest.get("result") or {}).get("stabilization") or {}).get("state"),
                           "overbooking_seen": ((manifest.get("result") or {}).get("stabilization") or {}).get("overbooking_seen")}
+        recovery = redis_recovery_summary(d, manifest)
+        if recovery is not None:
+            m["redis_recovery"] = recovery
         candidates.setdefault(key, []).append(d.name)
         per_run[d.name] = m
     # Não escolher automaticamente entre execuções da mesma condição.
@@ -98,6 +161,9 @@ def main(argv=None) -> int:
     results, excluded, per_run = collect(args.results_dir, args.only_official)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     write_json_atomic(args.out_dir / "run_metrics.json", per_run, overwrite=False)
+    recovery_rows = [m["redis_recovery"] for m in per_run.values() if "redis_recovery" in m]
+    if recovery_rows:
+        write_csv(args.out_dir / "recovery_summary.csv", recovery_rows)
     table = condition_table(results)
     write_csv(args.out_dir / "summary_by_condition.csv", table)
     pairs = []

@@ -182,3 +182,52 @@ def test_invalid_request_evidence_is_excluded(tmp_path, field, value):
     assert not results and not per_run
     assert excluded[0]["run"] == "r1"
     assert "evidência inválida" in excluded[0]["reason"]
+
+
+def test_logical_confirmation_is_counted_once_including_duplicate():
+    rows = [
+        pr(1, "ERROR", status=503),
+        pr(1, "CONFIRMED", kind="duplicate", e2e=200),
+        pr(2, "CONFIRMED", e2e=100),
+        pr(2, "CONFIRMED", kind="duplicate", e2e=200),
+        pr(3, "CONFIRMED", phase="warmup", start=1000, e2e=100),
+        pr(3, "CONFIRMED", kind="duplicate", e2e=200),
+    ]
+    m = metrics.compute_run_metrics(rows, [], PLAN)
+    assert m["throughput"]["confirmed_completions_per_s"] == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize("kind", ["missing", "inconclusive", "converged", "invalid"])
+def test_recovery_summary_preserves_missing_and_h3_threshold(tmp_path, kind):
+    manifest = {"profile": {"name": "fault_redis_restart", "fault": {"name": "redis_restart"}},
+                "scenario": "B", "repetition": 0, "official": False}
+    if kind != "missing":
+        result = {"state": "converged" if kind == "converged" else "inconclusive",
+                  "scope": "redis_stock", "threshold_s": 45.0 if kind == "invalid" else 30.0,
+                  "observation_deadline_s": 45, "samples": 85,
+                  "conclusive_samples": 18, "inconclusive_samples": 67,
+                  "first_consistent_s": 31 if kind == "converged" else None,
+                  "confirmed_s": 32 if kind == "converged" else None,
+                  "within_threshold": False if kind == "converged" else None,
+                  "violations_seen": []}
+        (tmp_path / "redis_recovery_result.json").write_text(json.dumps({
+            "scenario": "B", "result": result, "error": None,
+            "restore_to_ready_observed_s": 6.0,
+        }))
+    row = summarize_runs.redis_recovery_summary(tmp_path, manifest)
+    assert row["threshold_s"] == 30.0
+    if kind in ("missing", "invalid"):
+        assert row["evidence_state"] == kind and row["confirmed_s"] is None
+    else:
+        assert row["evidence_state"] == "recorded" and row["state"] == kind
+        assert row["within_threshold"] is (False if kind == "converged" else None)
+
+
+def test_divergent_final_state_is_excluded(tmp_path):
+    _make_run(tmp_path, "r1", "A", 1)
+    path = tmp_path / "r1" / "manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["result"]["run_state"] = "invalid_instrumental"
+    path.write_text(json.dumps(manifest))
+    results, excluded, per_run = summarize_runs.collect(tmp_path)
+    assert not results and not per_run and len(excluded) == 1

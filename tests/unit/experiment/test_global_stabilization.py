@@ -126,3 +126,13 @@ def test_missing_messaging_is_inconclusive():
 
     assert not valid
     assert inconclusive
+
+
+@pytest.mark.parametrize("adverse", [
+    {"overbooking": 1}, {"violations": [{"code": "INTEGRITY"}]},
+])
+def test_intermediate_violation_survives_later_convergence(adverse):
+    result = run_obs([vr(1, **adverse), vr(0), vr(0)])
+    assert result.state == "violation"
+    assert result.overbooking_seen or result.violations_seen
+    assert result.confirmed_offset_s is not None

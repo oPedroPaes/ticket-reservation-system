@@ -146,9 +146,11 @@ class RunRecorder:
         self._flush_status(state, note)
 
     def _flush_status(self, state: str, note: str | None = None) -> None:
-        self.status["state"] = state
-        self.status["history"].append({"state": state, "at_utc": iso(utc_now()), "note": note})
-        write_json_atomic(self.run_dir / "run_status.json", self.status)
+        status = {**self.status, "state": state, "history": [
+            *self.status["history"], {"state": state, "at_utc": iso(utc_now()), "note": note},
+        ]}
+        write_json_atomic(self.run_dir / "run_status.json", status)
+        self.status = status
 
     def mark_phase(self, name: str, **fields: Any) -> None:
         self.manifest["phases"][name] = {**fields, "at_utc": iso(utc_now())}

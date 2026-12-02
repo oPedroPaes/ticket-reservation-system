@@ -281,7 +281,10 @@ class OperationalRuntime:
             try:
                 result = self.recovery.finish()
 
-                if result.state == "inconclusive":
+                if result.state == "inconclusive" and not (
+                    result.samples > 0 and result.contention_samples > 0
+                    and result.conclusive_samples + result.contention_samples == result.samples
+                ):
                     raise RuntimeError(
                         "Redis recovery evidence inconclusive"
                     )

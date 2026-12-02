@@ -56,6 +56,8 @@ class RecoveryResult:
     inconclusive_samples: int
     violations_seen: tuple[str, ...]
     scope: str = "redis_stock"
+    last_eligible_conclusive_s: float | None = None
+    contention_samples: int = 0
 
 
 def observe_recovery(
@@ -113,7 +115,9 @@ def observe_recovery(
     streak = 0
     samples = 0
     conclusive_samples = 0
-    eligible_conclusive_samples = 0
+    last_eligible_conclusive_s = None
+    last_eligible_inconsistent = False
+    contention_samples = 0
     inconclusive_samples = 0
 
     violations = set()
@@ -190,8 +194,14 @@ def observe_recovery(
                 and ended <= observation_deadline
             )
 
-            if conclusive and eligible:
-                eligible_conclusive_samples += 1
+            if eligible:
+                last_eligible_inconsistent = conclusive and not consistent
+                if conclusive:
+                    last_eligible_conclusive_s = ended - ready_at
+            if (not conclusive and error is None and observations
+                    and all(row.conclusive or row.error == "POSTGRES_EVENT_LOCK_BUSY"
+                            for row in observations.values())):
+                contention_samples += 1
 
             if within_measurement:
                 for row in observations.values():
@@ -279,7 +289,9 @@ def observe_recovery(
 
         state = (
             "not_converged"
-            if eligible_conclusive_samples and sufficient_window
+            if sufficient_window and last_eligible_inconsistent
+            and last_eligible_conclusive_s is not None
+            and last_eligible_conclusive_s >= REDIS_THRESHOLD_S
             else "inconclusive"
         )
 
@@ -301,4 +313,6 @@ def observe_recovery(
         conclusive_samples=conclusive_samples,
         inconclusive_samples=inconclusive_samples,
         violations_seen=tuple(sorted(violations)),
+        last_eligible_conclusive_s=last_eligible_conclusive_s,
+        contention_samples=contention_samples,
     )

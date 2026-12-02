@@ -48,6 +48,7 @@ class StabilizationResult:
     confirmed_offset_s: float | None = None
     deadline_s: float = 0.0
     overbooking_seen: bool = False
+    violations_seen: bool = False
 
 
 def _utc() -> str:
@@ -182,8 +183,10 @@ def observe_stabilization(
         if sink is not None:
             with open(sink, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(asdict(obs), sort_keys=True, default=str) + "\n")
-        if isinstance(ob, (int, float)) and ob > 0:
-            out.overbooking_seen = True        # evidencia adversa (H2): preservada
+        if not inconc and isinstance(viol, list) and viol:
+            out.violations_seen = True
+        if not inconc and type(ob) is int and ob > 0:
+            out.overbooking_seen = True        # evidência adversa (H2): preservada
         if end > deadline_s:
             # Preserve the observation, but never count
             # a late result as convergence within deadline.
@@ -194,7 +197,8 @@ def observe_stabilization(
             if streak == 1:
                 out.first_consistent_offset_s = end
             if streak >= required_consecutive:
-                out.state, out.confirmed_offset_s = CONVERGED, end
+                out.state = VIOLATION if out.violations_seen or out.overbooking_seen else CONVERGED
+                out.confirmed_offset_s = end
                 return out
         else:
             streak = 0
@@ -203,7 +207,7 @@ def observe_stabilization(
             break
         sleep(min(interval_s, max(deadline_s - end, 0)))
     obs_list = out.observations
-    if any(o.violations for o in obs_list[-1:]) or out.overbooking_seen:
+    if out.violations_seen or out.overbooking_seen:
         out.state = VIOLATION
     elif all(o.inconclusive for o in obs_list):
         out.state = INCONCLUSIVE
