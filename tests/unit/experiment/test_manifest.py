@@ -75,3 +75,27 @@ def test_scrub_and_atomic(tmp_path):
         write_json_atomic(p, {}, overwrite=False)
     assert json.loads(p.read_text()) == {"a": 2}
     assert not list(tmp_path.glob("*.tmp*"))
+
+
+
+def test_effective_resources_omit_secrets_and_preserve_limits():
+    from tests.experiment.manifest import effective_container_resources
+
+    records = {"app": {"Image": "sha256:abc", "Id": "container",
+                       "Config": {"Env": ["PASSWORD=secret"]},
+                       "HostConfig": {"NanoCpus": 1000000000, "Memory": 2000000000}}}
+    result = effective_container_resources(records)
+    assert result["images"] == {"app": "sha256:abc"}
+    assert result["resource_limits"]["app"]["nano_cpus"] == 1000000000
+    assert result["resource_limits"]["app"]["memory_bytes"] == 2000000000
+    assert result["resource_limits"]["app"]["memory_swap_bytes"] is None
+    assert "secret" not in str(result)
+
+
+@pytest.mark.parametrize("value", [None, -1, True, "100"])
+def test_invalid_resource_limits(value):
+    from tests.experiment.manifest import effective_container_resources
+
+    with pytest.raises(ResultsError):
+        effective_container_resources({"app": {"Image": "image", "Id": "container",
+                                              "HostConfig": {"NanoCpus": value, "Memory": 0}}})

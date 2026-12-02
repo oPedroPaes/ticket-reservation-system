@@ -161,3 +161,31 @@ class RunRecorder:
     def add_limitation(self, message: str) -> None:
         self.manifest["limitations"].append(message)
         write_json_atomic(self.run_dir / "manifest.json", self.manifest)
+
+
+
+def effective_container_resources(records: Mapping[str, Any]) -> dict:
+    """Extrai somente metadados permitidos do inventário Docker autorizado."""
+    if not records:
+        raise ResultsError("Inventário de recursos vazio.")
+    images, limits = {}, {}
+    for service, row in records.items():
+        image = row.get("Image")
+        container_id = row.get("Id")
+        host = row["HostConfig"]
+        if not isinstance(image, str) or not image or not isinstance(container_id, str) or not container_id:
+            raise ResultsError(f"Identidade de recurso ausente: {service}")
+        cpu, memory = host.get("NanoCpus"), host.get("Memory")
+        if any(type(value) is not int or value < 0 for value in (cpu, memory)):
+            raise ResultsError(f"Limites de recursos inválidos: {service}")
+        images[service] = image
+        limits[service] = {
+            "container_id": container_id,
+            "nano_cpus": cpu,
+            "memory_bytes": memory,
+            "memory_swap_bytes": host.get("MemorySwap"),
+            "cpu_quota": host.get("CpuQuota"),
+            "cpu_period": host.get("CpuPeriod"),
+            "cpuset_cpus": host.get("CpusetCpus"),
+        }
+    return {"images": images, "resource_limits": limits}

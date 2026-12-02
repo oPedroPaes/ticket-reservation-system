@@ -241,6 +241,11 @@ class OperationalRuntime:
             ),
         )
 
+        from .manifest import effective_container_resources, write_json_atomic
+
+        records = self.identity.verify()
+        write_json_atomic(self.run_dir / "container_resources.json",
+                          effective_container_resources(records), overwrite=False)
         self.collectors.start()
 
     def inject_fault(self, timeline):
@@ -297,4 +302,6 @@ class OperationalRuntime:
     def finish_instruments(self):
         self.stop_collectors()
 
-        self.collectors.validate_minimum_coverage()
+        self.collectors.validate_measurement_coverage(
+            self.steps.plan, fault_profile=self.cfg.profile.fault is not None,
+        )

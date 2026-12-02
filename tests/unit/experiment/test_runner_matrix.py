@@ -342,3 +342,20 @@ def test_amqp_intervention_requires_no_fake_outage(
     assert timeline["observed_unavailable_s"] is None
     assert timeline["marks"]["restore_start"] is None
     assert timeline["marks"]["unavailability_confirmed"] is None
+
+
+def test_verified_container_resources_in_manifest(tmp_path):
+    r, steps, d = make_runner(tmp_path, profile="perf_u50_high")
+    payload = {"images": {"app": "sha256:abc"},
+               "resource_limits": {"app": {"nano_cpus": 1000000000, "memory_bytes": 1000}}}
+    original_start = steps.start_collectors
+
+    def start():
+        original_start()
+        (d / "container_resources.json").write_text(json.dumps(payload))
+
+    steps.start_collectors = start
+    assert r.execute() == "finished"
+    manifest = json.loads((d / "manifest.json").read_text())
+    assert manifest["images"] == payload["images"]
+    assert manifest["resource_limits"] == payload["resource_limits"]

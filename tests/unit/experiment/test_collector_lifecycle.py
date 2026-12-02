@@ -206,3 +206,39 @@ def test_minimum_coverage_rejects_missing_samples(
 
     with pytest.raises(RuntimeError, match="docker"):
         lifecycle.validate_minimum_coverage()
+
+
+@pytest.mark.parametrize("fault_profile", [False, True])
+def test_measurement_coverage_records_long_gaps(tmp_path, fault_profile):
+    import csv
+    from tests.experiment.phases import PhasePlan
+
+    lifecycle, group, _, _ = make(tmp_path)
+    group.diagnostics = lambda: {
+        name: {"samples": 2, "errors": 0}
+        for name in ("docker", "host", "postgres")
+    }
+    lifecycle.start()
+    lifecycle.on_load_started(100.0)
+    lifecycle.stop()
+    for name, columns, values in (
+        ("docker", ("service", "cpu_cores", "mem_used_bytes"), ("app", 0.5, 100)),
+        ("host", ("load1", "mem_available_bytes", "swap_free_bytes"), (1, 1000, 0)),
+        ("postgres", ("database", "connections", "active", "lock_waiting", "idle_in_tx"),
+         ("ticket", 1, 0, 0, 0)),
+    ):
+        with (tmp_path / f"{name}_stats.csv").open("w", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(("t_s", "error", *columns))
+            for t in (36, 150):
+                writer.writerow((t, "", *values))
+    plan = PhasePlan(50, 10, 5, 35, 155, 90)
+    if fault_profile:
+        lifecycle.validate_measurement_coverage(plan, fault_profile=True)
+    else:
+        with pytest.raises(RuntimeError, match="Cobertura de medição insuficiente"):
+            lifecycle.validate_measurement_coverage(plan)
+    report = json.loads((tmp_path / "collector_coverage.json").read_text())
+    assert report["collectors"]["docker"]["max_gap_s"] == 114
+    assert report["collectors"]["docker"]["gap_limit_exceeded"] is True
+    assert report["failures"] == ([] if fault_profile else ["docker", "host", "postgres"])

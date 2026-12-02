@@ -32,6 +32,7 @@ class CollectorLifecycle:
         self.clock = clock
 
         self.group = None
+        self.services = set()
 
         self.collector_t0 = None
         self.load_t0 = None
@@ -44,6 +45,7 @@ class CollectorLifecycle:
             raise RuntimeError("collectors already initialized")
 
         records = self.identity.verify()
+        self.services = set(records)
 
         self.collector_t0 = self.clock()
 
@@ -175,3 +177,40 @@ class CollectorLifecycle:
                 "No successful collector samples: "
                 + ", ".join(sorted(missing))
             )
+
+
+    def validate_measurement_coverage(self, plan, *, fault_profile=False):
+        from .coverage import measurement_coverage
+        from ops.scenario_c.broker import QUEUES
+
+        self.validate_minimum_coverage()
+        offset = self.load_t0 - self.collector_t0
+        lower = offset + plan.warmup_end_s
+        upper = offset + plan.measure_end_s
+        databases = ({"reservation_db", "payment_db", "ticket_db"}
+                     if self.scenario == "C" else {"ticket"})
+        definitions = {
+            "docker": ("service", self.services, ("cpu_cores", "mem_used_bytes"), 8),
+            "host": (None, {"host"}, ("load1", "mem_available_bytes", "swap_free_bytes"), 5),
+            "postgres": ("database", databases, ("connections", "active", "lock_waiting", "idle_in_tx"), 5),
+        }
+        if self.scenario == "C":
+            definitions["rabbitmq"] = ("queue", set(QUEUES), ("ready", "unacked", "total"), 5)
+        report = {}
+        failures = []
+        for name, (dimension, expected, fields, gap_limit) in definitions.items():
+            row = measurement_coverage(self.run_dir / f"{name}_stats.csv", lower, upper,
+                                       dimension, expected, fields)
+            row["provisional_gap_limit_s"] = gap_limit
+            row["gap_limit_exceeded"] = row["max_gap_s"] > gap_limit
+            report[name] = row
+            # Uma dependência desligada pode causar lacunas esperadas. Preservar
+            # os dados, sem interpretar ausência como zero ou invalidar só por isso.
+            if row["complete_samples"] < 2 or (row["gap_limit_exceeded"] and not fault_profile):
+                failures.append(name)
+        write_json_atomic(self.run_dir / "collector_coverage.json", {
+            "measurement_start_s": lower, "measurement_end_s": upper,
+            "fault_profile": fault_profile, "collectors": report, "failures": failures,
+        })
+        if failures:
+            raise RuntimeError("Cobertura de medição insuficiente: " + ", ".join(failures))

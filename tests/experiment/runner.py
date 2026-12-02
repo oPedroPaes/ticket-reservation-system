@@ -7,6 +7,7 @@ Falha de preparacao impede a medicao. Artefatos nunca sao apagados (finally pres
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import threading
@@ -306,6 +307,11 @@ class ExperimentRunner:
                 write_json_atomic(d / "verify_invariants.json",
                                   {"exit_code": verify_result.exit_code, "report": verify_result.report,
                                    "error": verify_result.error})
+            resources = d / "container_resources.json"
+            if resources.exists():
+                payload = json.loads(resources.read_text(encoding="utf-8"))
+                self.rec.manifest["images"] = payload["images"]
+                self.rec.manifest["resource_limits"] = payload["resource_limits"]
             self.rec.manifest["result"] = {
                 "run_state": final_state,
                 "stabilization": None if stab is None else {
