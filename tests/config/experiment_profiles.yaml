@@ -1,0 +1,83 @@
+# Perfis experimentais PROPOSTOS (Arquitetura dos Testes v0.4, secoes 7-8, 11).
+# Nenhum valor aqui esta aprovado como definitivo ("status: proposed"). capacity e
+# price de desempenho/falha ficam nulos ate a calibracao no piloto (P-E01).
+# Parametros contratuais (LOAD_SEED, POLL_*, CLIENT_TIMEOUT_S, E2E_SAMPLE_RATE,
+# PAYMENT_SEED, IDEMPOTENCY_NAMESPACE) vem de common.env e NAO podem aparecer aqui.
+x-defaults: &perf
+  kind: performance
+  ramp_per_s: 10
+  warmup_s: 30
+  steady_s: 120
+  quantity_min: 1
+  quantity_max: 4
+  wait_ms: 100
+  catalog_ratio: 5
+  repetitions: 5
+  capacity: null
+  price: null
+  status: proposed
+
+x-fault: &fault
+  kind: fault
+  users: 200
+  ramp_per_s: 10
+  warmup_s: 30
+  steady_s: 180
+  events: 1
+  contention: high
+  quantity_min: 1
+  quantity_max: 4
+  wait_ms: 100
+  catalog_ratio: 5
+  repetitions: 3
+  capacity: null
+  price: null
+  status: proposed
+
+profiles:
+  perf_u50_high:  {<<: *perf, users: 50,  events: 1,  contention: high}
+  perf_u50_low:   {<<: *perf, users: 50,  events: 10, contention: low}
+  perf_u200_high: {<<: *perf, users: 200, events: 1,  contention: high}
+  perf_u200_low:  {<<: *perf, users: 200, events: 10, contention: low}
+  perf_u500_high: {<<: *perf, users: 500, events: 1,  contention: high}
+  perf_u500_low:  {<<: *perf, users: 500, events: 10, contention: low}
+
+  finite_u500:
+    <<: *perf
+    kind: finite_stock
+    users: 500
+    events: 1
+    contention: high
+    capacity: 1000          # proposto; esgotamento intencional
+    price: "100.00"         # proposto
+
+  fault_http_duplicate:
+    <<: *fault
+    fault: {name: http_duplicate, inject_at_s: 30, duplicate_rate: 0.10, duplicate_window_s: 10}
+  fault_payment_slow:
+    <<: *fault
+    fault: {name: payment_slow, inject_at_s: 30, duration_s: 10}
+  fault_payment_unavailable:
+    <<: *fault
+    fault: {name: payment_unavailable, inject_at_s: 30, duration_s: 10}
+  fault_app_kill:
+    <<: *fault
+    fault: {name: app_kill, inject_at_s: 30, duration_s: 10}
+  fault_postgres_restart:
+    <<: *fault
+    fault: {name: postgres_restart, inject_at_s: 30, duration_s: 10}
+  fault_redis_restart:
+    <<: *fault
+    fault: {name: redis_restart, inject_at_s: 30, duration_s: 10}
+  fault_payment_worker_short:
+    <<: *fault
+    fault: {name: payment_worker_down, inject_at_s: 30, duration_s: 10}
+  fault_payment_worker_long:
+    <<: *fault
+    fault: {name: payment_worker_down, inject_at_s: 30, duration_s: 80}
+  fault_amqp_duplicate:
+    <<: *fault
+    fault: {name: amqp_duplicate, inject_at_s: 30, duration_s: 10}
+  fault_broker_offline:
+    <<: *fault
+    fault: {name: broker_offline, inject_at_s: 30, duration_s: 10}

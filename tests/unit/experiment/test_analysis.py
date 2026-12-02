@@ -1,0 +1,135 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from tests.analysis import compare, metrics, report, summarize_runs
+from tests.analysis.percentiles import describe, quantile, sample_mean_std
+from tests.experiment.phases import PhasePlan
+from tests.experiment.records import CsvSink, PURCHASE_COLUMNS, REQUEST_COLUMNS, PurchaseRecord, RequestRecord
+
+PLAN = PhasePlan(10, 10.0, 1.0, 2.0, 12.0, 90.0)   # janela [2, 12) s = 10 s
+
+
+def pr(i, cls, phase="measure", e2e=None, http=10.0, reason=None, kind="original", start=3000.0, censored=False, status=201):
+    return {"run_id": "r", "operation_index": i, "attempt_id": f"{i}.0", "attempt_kind": kind, "phase": phase,
+            "start_offset_ms": start, "http_status": status, "http_latency_ms": http, "e2e_latency_ms": e2e,
+            "outcome_class": cls, "reason": reason, "censored": censored, "poll_errors": 0}
+
+
+def test_quantile_linear_interpolation():
+    assert quantile([1, 2, 3, 4], 0.5) == 2.5
+    assert quantile([10], 0.99) == 10.0
+    assert quantile([], 0.5) is None
+    assert quantile([0, 100], 0.95) == pytest.approx(95.0)
+    with pytest.raises(ValueError):
+        quantile([1], 1.5)
+
+
+def test_describe_empty_is_none_not_zero():
+    d = describe([])
+    assert d["n"] == 0 and d["p95"] is None and d["mean"] is None
+
+
+def test_mean_std_sample_and_missing():
+    s = sample_mean_std([1.0, 3.0, None])
+    assert s["n"] == 2 and s["missing"] == 1 and s["mean"] == 2.0 and s["std"] == pytest.approx(2 ** 0.5)
+    assert sample_mean_std([5.0])["std"] is None
+    assert sample_mean_std([])["mean"] is None
+
+
+def test_run_metrics_denominators_and_separation():
+    rows = [pr(1, "CONFIRMED", e2e=100.0), pr(2, "CONFIRMED", e2e=200.0),
+            pr(3, "CANCELLED", e2e=150.0, reason="PAYMENT_ERROR"),
+            pr(4, "OUT_OF_STOCK", http=5.0), pr(5, "UNAVAILABLE", status=503), pr(6, "ERROR", status=500),
+            pr(7, "E2E_TIMEOUT", censored=True),
+            pr(8, "CONFIRMED", phase="warmup", e2e=50.0),            # fora da coorte
+            pr(1, "REPLAY", kind="duplicate")]
+    m = metrics.compute_run_metrics(rows, [], PLAN)
+    assert m["attempts"] == 7
+    assert m["technical_error_rate"] == pytest.approx(2 / 7)          # OUT_OF_STOCK/E2E_TIMEOUT fora
+    assert m["confirmation_rate"] == pytest.approx(2 / 7)
+    assert m["payment_error_rate"] == pytest.approx(1 / 7)
+    assert m["out_of_stock_rate"] == pytest.approx(1 / 7)
+    assert m["e2e_timeout_count"] == 1 and m["censored_count"] == 1
+    assert m["cohort_completion_ratio"] == pytest.approx(3 / 4)       # aceitas = 2+1+1
+    assert m["e2e_latency_ms"]["confirmed"]["n"] == 2
+    assert m["e2e_latency_ms"]["confirmed"]["p50"] == 150.0
+    assert m["duplicates"]["attempts"] == 1
+    assert m["throughput"]["confirmed_completions_per_s"] == pytest.approx(3 / 10)   # por conclusao na janela, qualquer coorte (inclui a de warmup)
+
+
+def test_run_metrics_empty_cohort_gives_none():
+    m = metrics.compute_run_metrics([], [], PLAN)
+    assert m["attempts"] == 0 and m["technical_error_rate"] is None
+    assert m["e2e_latency_ms"]["confirmed"]["p95"] is None
+
+
+def test_polling_rates_by_window():
+    reqs = [{"name": "poll_reservation", "start_offset_ms": 3000.0}, {"name": "poll_reservation", "start_offset_ms": 500.0},
+            {"name": "poll_tickets", "start_offset_ms": 4000.0}]
+    m = metrics.compute_run_metrics([], reqs, PLAN)
+    assert m["polling"]["reservation_polls_per_s"] == pytest.approx(0.1)
+    assert m["polling"]["ticket_queries_per_s"] == pytest.approx(0.1)
+
+
+def _res(vals):
+    return {("p", rep, scn): {"x": {"y": v}} for (rep, scn), v in vals.items()}
+
+
+def test_across_repetitions_and_paired():
+    res = _res({(1, "A"): 10.0, (2, "A"): 20.0, (1, "B"): 5.0, (2, "B"): None, (1, "C"): 0.0})
+    a = compare.across_repetitions(res, "x.y")
+    assert a[("p", "A")]["mean"] == 15.0 and a[("p", "B")]["missing"] == 1
+    rows = compare.paired_differences(res, "x.y", "A", "B")
+    assert rows[0]["abs_diff"] == -5.0 and rows[0]["rel_diff"] == -0.5 and rows[0]["complete"]
+    assert not rows[1]["complete"] and rows[1]["abs_diff"] is None
+    z = compare.paired_differences(res, "x.y", "C", "A")
+    assert z[0]["rel_diff"] is None             # base zero
+    s = compare.summarize_paired(rows)
+    assert s["pairs"] == 2 and s["complete_pairs"] == 1
+
+
+def test_pooled_is_labelled_and_differs_from_mean_of_percentiles():
+    p = compare.pooled_percentiles([[1, 2], [100]])
+    assert p["kind"] == "pooled" and p["n"] == 3 and p["p50"] == 2.0
+
+
+def test_report_csv_refuses_overwrite_and_marks_none(tmp_path):
+    f = tmp_path / "t.csv"
+    report.write_csv(f, [{"a": 1, "b": None}])
+    assert f.read_text().splitlines()[1] == "1,"
+    with pytest.raises(FileExistsError):
+        report.write_csv(f, [{"a": 1}])
+    assert "n/d" in report.markdown_table([{"a": None}], ["a"])
+
+
+def _make_run(root: Path, name, scenario, rep, state="finished", profile="p1"):
+    d = root / name
+    d.mkdir()
+    prof = {"name": profile, "users": 10, "ramp_per_s": 10, "warmup_s": 1, "steady_s": 10, "drain_deadline_s": 90}
+    (d / "manifest.json").write_text(json.dumps({"profile": prof, "scenario": scenario, "repetition": rep, "official": False,
+                                                 "result": {"final_verify_exit_code": 0}}))
+    (d / "run_status.json").write_text(json.dumps({"state": state}))
+    with CsvSink(d / "purchases.csv", PURCHASE_COLUMNS) as s:
+        for i in range(4):
+            s.write(PurchaseRecord("r", i, f"{i}.0", "original", "k", "e", 1, "measure", "u", 3000.0 + i, 201, 12.0,
+                                   100.0 + 10 * i + (50 if scenario == "C" else 0), "CONFIRMED", None, "id", False,
+                                   1, 1, "u", False, False))
+    with CsvSink(d / "requests.csv", REQUEST_COLUMNS) as s:
+        s.write(RequestRecord("r", 1, "poll_reservation", "GET", "u", 3000.0, 5.0, 200, None, 0, "0.0", "measure"))
+
+
+def test_end_to_end_summarize(tmp_path):
+    res = tmp_path / "results"; res.mkdir()
+    _make_run(res, "r1", "A", 1); _make_run(res, "r2", "C", 1); _make_run(res, "r3", "A", 2, state="failed")
+    (res / "r4").mkdir()
+    out = tmp_path / "out"
+    assert summarize_runs.main(["--results-dir", str(res), "--out-dir", str(out), "--pair", "A:C"]) == 0
+    excl = (out / "excluded_runs.csv").read_text()
+    assert "estado failed" in excl and "r4" in excl
+    pc = (out / "paired_comparison.csv").read_text()
+    assert "abs_diff" in pc and "50.0" in pc
+    assert (out / "summary_by_condition.csv").exists() and (out / "report.md").exists()
+    with pytest.raises(Exception, match="ja existe"):          # nao sobrescreve resultados
+        summarize_runs.main(["--results-dir", str(res), "--out-dir", str(out)])

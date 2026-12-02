@@ -1,0 +1,312 @@
+"""Guarded container interventions using immutable deployment IDs."""
+
+import time
+
+from copy import deepcopy
+
+from .guards import GuardError
+from .operational_identity import require
+from .injectors import (
+    InjectionContext,
+    ContainerOutage,
+    build_injector,
+)
+
+
+class OperationalDocker:
+    def __init__(
+        self, identity, probes, *, execute,
+        on_redis_ready=None,
+        on_restore_requested=None,
+        clock=time.monotonic,
+    ):
+        self.identity = identity
+        self.probes = probes
+        self._execute = execute
+        self._on_redis_ready = on_redis_ready
+        self._on_restore_requested = on_restore_requested
+        self.restore_requested_at = None
+        self._clock = clock
+        self.redis_ready_at = None
+
+        self.active = None
+        self.before = None
+
+        self.down_seen = False
+        self.restore_sent = False
+        self.failed = False
+
+    def _service(self, logical):
+        service = logical.replace("_", "-")
+
+        require(
+            service in self.identity.spec.services,
+            "Unauthorized component",
+        )
+
+        return service
+
+    def _records(self):
+        return self.identity.verify(
+            fault_service=self.active,
+        )
+
+    def is_running(self, logical):
+        service = self._service(logical)
+
+        row = self._records()[service]
+        running = row["State"]["Running"]
+
+        if service == self.active:
+            if not running:
+                self.down_seen = True
+
+            if (
+                running
+                and self.down_seen
+                and not self.restore_sent
+            ):
+                self.failed = True
+
+                raise GuardError(
+                    "Unexpected restart before restoration"
+                )
+
+        return running
+
+    def act(self, logical, action):
+        service = self._service(logical)
+
+        require(
+            action in ("stop", "kill", "start"),
+            "Unauthorized Docker action",
+        )
+
+        if action in ("stop", "kill"):
+            require(
+                not self.failed and self.active is None,
+                "Another intervention is active or failed",
+            )
+
+            records = self.identity.verify()
+
+            proof = self.probes.proof(records)
+
+            # Revalidate after endpoint identity checks.
+            records = self.identity.verify()
+
+            self.before = deepcopy(proof)
+            self.active = service
+            self.down_seen = False
+            self.restore_sent = False
+            self.redis_ready_at = None
+
+            cid = records[service]["Id"]
+
+            if action == "kill":
+                args = (
+                    "docker", "kill",
+                    "--signal", "SIGKILL", cid,
+                )
+            else:
+                args = (
+                    "docker", "stop",
+                    "--time", "30", cid,
+                )
+
+            return 0, self._execute(*args)
+
+        require(
+            self.active == service,
+            "Restoration target differs from intervention",
+        )
+
+        records = self._records()
+        row = records[service]
+
+        require(
+            not row["State"]["Running"],
+            "Restoration target is already running",
+        )
+
+        self.down_seen = True
+        self.restore_sent = True
+
+        self.restore_requested_at = self._clock()
+
+        # Restore the component even when instrumentation
+        # fails while registering the timestamp.
+        try:
+            if (
+                service == "redis"
+                and self._on_restore_requested is not None
+            ):
+                self._on_restore_requested(
+                    self.restore_requested_at
+                )
+        finally:
+            output = self._execute(
+                "docker", "start", row["Id"]
+            )
+
+        return 0, output
+
+    def unavailable(self, logical):
+        service = self._service(logical)
+
+        require(
+            self.active == service,
+            "No matching active intervention",
+        )
+
+        records = self._records()
+
+        if records[service]["State"]["Running"]:
+            return False
+
+        self.down_seen = True
+
+        return self.probes.unavailable(
+            service, records,
+        )
+
+    def ready(self, logical):
+        service = self._service(logical)
+
+        if self.active is None:
+            # Authorization may have failed before any command.
+            # Do not hide that original error with a restoration error.
+            return self.is_running(logical)
+
+        require(
+            self.active == service,
+            "No matching restoration",
+        )
+
+        records = self._records()
+        state = records[service]["State"]
+
+        if not state["Running"]:
+            return False
+
+        health = state.get("Health")
+
+        if health is not None and health["Status"] != "healthy":
+            return False
+
+        if self.down_seen:
+            require(
+                self.restore_sent,
+                "Uncontrolled component restart",
+            )
+
+            require(
+                state["StartedAt"]
+                != self.identity.baseline[service]["State"]["StartedAt"],
+                "Restart evidence missing",
+            )
+
+        if (
+            service == "redis"
+            and self.down_seen
+            and self._on_redis_ready is not None
+            and self.redis_ready_at is None
+        ):
+            try:
+                run_id = self.probes.redis_identity(records)
+            except Exception:
+                return False
+
+            require(
+                run_id != self.before["redis_id"],
+                "Redis restart identity not observed",
+            )
+
+            self.redis_ready_at = self._clock()
+
+            self._on_redis_ready(
+                self.redis_ready_at,
+                run_id,
+            )
+
+        # A transient probe failure must not be marked ready.
+        try:
+            after = self.probes.proof(records)
+
+        except Exception:
+            return False
+
+        require(
+            after["revisions"] == self.before["revisions"],
+            "Database revision changed",
+        )
+
+        if service == "redis" and self.down_seen:
+            require(
+                after["redis_id"] != self.before["redis_id"],
+                "Redis restart identity not observed",
+            )
+        else:
+            require(
+                after["redis_id"] == self.before["redis_id"],
+                "Unexpected Redis identity change",
+            )
+
+        current = self._records()
+
+        # Adopt the new start time only after complete validation.
+        self.identity.baseline = deepcopy(current)
+
+        self.active = None
+        self.before = None
+        self.down_seen = False
+        self.restore_sent = False
+
+        return True
+
+
+CONTAINER_FAULTS = frozenset({
+    "app_kill",
+    "postgres_restart",
+    "redis_restart",
+    "payment_worker_down",
+    "broker_offline",
+})
+
+
+def run_container_fault(spec, timeline, docker, **timing):
+    """Execute only supported container faults."""
+
+    require(
+        spec.name in CONTAINER_FAULTS,
+        "Unsupported container fault",
+    )
+
+    ctx = InjectionContext(
+        docker,
+        timeline,
+        docker.identity.spec.scenario,
+        **timing,
+    )
+
+    injector = build_injector(spec, ctx)
+
+    require(
+        isinstance(injector, ContainerOutage),
+        "Unexpected injector type",
+    )
+
+    ctx.probe_unavailable = (
+        lambda: docker.unavailable(injector.target)
+    )
+
+    ctx.probe_ready = (
+        lambda: docker.ready(injector.target)
+    )
+
+    try:
+        injector.run()
+
+    except BaseException:
+        docker.failed = True
+        raise
