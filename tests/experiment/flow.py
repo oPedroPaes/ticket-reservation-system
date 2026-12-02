@@ -97,7 +97,10 @@ class PurchaseFlow:
             headers={"Idempotency-Key": op.idempotency_key})
         rec.http_status, rec.http_latency_ms = res.status, http_ms
         http = cl.classify_purchase_response(res.status, res.body, res.headers,
+                                             scenario=self.router.scenario,
                                              transport_error=res.status is None)
+        if http.cls in (cl.ACCEPTED, cl.REPLAY) and not self._matches_operation(res.body, op):
+            http = cl.HttpClass(cl.ANOMALY, "RESERVATION_PAYLOAD_MISMATCH")
         rec.reason, rec.error_code = http.reason, http.error_code
         if http.cls != cl.ACCEPTED:
             rec.outcome_class = http.cls
@@ -114,6 +117,8 @@ class PurchaseFlow:
             deadline = min(deadline, deadline_abs)
         reservation: Mapping[str, Any] = res.body
         rec.reservation_id = reservation.get("reservation_id")
+        if self._clock() > deadline:
+            return self._timeout(rec, "DRAIN_DEADLINE_EXCEEDED")
 
         while reservation.get("status") not in cl.TERMINAL_STATUSES:
             remaining = deadline - self._clock()
@@ -127,7 +132,13 @@ class PurchaseFlow:
                                phase=phase, timeout=min(self.s.client_timeout_s, remaining),
                                reservation_id=rec.reservation_id)
             rec.polling_count += 1
+            if self._clock() > deadline:
+                return self._timeout(rec, "RESERVATION_NOT_TERMINAL")
             if pr.status == 200 and isinstance(pr.body, Mapping):
+                if (not cl.valid_reservation(pr.body)
+                        or not self._matches_operation(pr.body, op)
+                        or pr.body["reservation_id"] != rec.reservation_id):
+                    return self._anomaly(rec, "INVALID_RESERVATION_POLL")
                 reservation = pr.body
             else:
                 rec.poll_errors += 1      # erro de polling nao e resultado da compra
@@ -143,15 +154,16 @@ class PurchaseFlow:
                                    phase=phase, timeout=min(self.s.client_timeout_s, remaining),
                                    reservation_id=rec.reservation_id)
                 rec.ticket_queries += 1
+                if self._clock() > deadline:
+                    return self._timeout(rec, "TICKETS_INCOMPLETE")
                 if tr.status == 200 and isinstance(tr.body, list):
+                    if len(tr.body) > op.quantity:
+                        return self._anomaly(rec, "MORE_TICKETS_THAN_QUANTITY")
+                    if not self._valid_tickets(tr.body, rec.reservation_id, op):
+                        return self._anomaly(rec, "INVALID_TICKET_IDENTITIES")
                     if len(tr.body) == op.quantity:
                         tickets_ok = True
                         break
-                    if len(tr.body) > op.quantity:
-                        rec.reason = "MORE_TICKETS_THAN_QUANTITY"
-                        rec.outcome_class = cl.ANOMALY
-                        rec.end_utc = utc_iso()
-                        return rec
                 else:
                     rec.poll_errors += 1
                 self._sleep(min(self.s.poll_interval_ms / 1000.0, max(deadline - self._clock(), 0)))
@@ -160,6 +172,36 @@ class PurchaseFlow:
             return self._timeout(rec, final.reason or "TICKETS_INCOMPLETE")
         rec.outcome_class, rec.reason = final.cls, final.reason
         rec.e2e_latency_ms = (self._clock() - start) * 1000.0
+        rec.end_utc = utc_iso()
+        return rec
+
+    @staticmethod
+    def _matches_operation(body: Mapping[str, Any], op: Operation) -> bool:
+        return (body.get("event_id") == op.event_id
+                and type(body.get("quantity")) is int
+                and body["quantity"] == op.quantity)
+
+    @staticmethod
+    def _valid_tickets(tickets: list, reservation_id: str, op: Operation) -> bool:
+        ids, sequences = set(), set()
+        for ticket in tickets:
+            if not isinstance(ticket, Mapping):
+                return False
+            ident = ticket.get("id")
+            sequence = ticket.get("sequence_number")
+            if (not cl.valid_uuid(ident) or ident in ids
+                    or ticket.get("reservation_id") != reservation_id
+                    or ticket.get("event_id") != op.event_id
+                    or type(sequence) is not int
+                    or not 1 <= sequence <= op.quantity or sequence in sequences):
+                return False
+            ids.add(ident)
+            sequences.add(sequence)
+        return True
+
+    @staticmethod
+    def _anomaly(rec: PurchaseRecord, reason: str) -> PurchaseRecord:
+        rec.outcome_class, rec.reason = cl.ANOMALY, reason
         rec.end_utc = utc_iso()
         return rec
 

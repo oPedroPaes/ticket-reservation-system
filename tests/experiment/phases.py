@@ -76,8 +76,8 @@ class AdmissionGate:
         self.admitted = {RAMP: 0, WARMUP: 0, MEASURE: 0}
         self.refused_after_close = 0
 
-    def start(self) -> None:
-        self._t0 = self._clock()
+    def start(self, t0: float | None = None) -> None:
+        self._t0 = self._clock() if t0 is None else t0
 
     def elapsed(self) -> float:
         if self._t0 is None:
@@ -100,6 +100,23 @@ class AdmissionGate:
             self.admitted[phase] += 1
             return phase
 
+    def refresh_admission(self, previous: str) -> str | None:
+        """Revalida a fase após o catálogo, imediatamente antes da compra.
+
+        A tarefa continua em andamento até finish(), mesmo sem emitir POST.
+        """
+        with self._lock:
+            phase = self.plan.phase_at(self.elapsed())
+            if self._closed or phase == DRAIN:
+                self._closed = True
+                self.admitted[previous] -= 1
+                self.refused_after_close += 1
+                return None
+            if phase != previous:
+                self.admitted[previous] -= 1
+                self.admitted[phase] += 1
+            return phase
+
     def finish(self) -> None:
         with self._lock:
             if self._inflight <= 0:
@@ -119,7 +136,7 @@ class AdmissionGate:
         """Espera as operacoes iniciadas ate o fim do prazo de drenagem.
         Retorna (drenou_completamente, operacoes_ainda_abertas)."""
         self.close()
-        deadline = max(self.plan.measure_end_s, self.elapsed()) + self.plan.drain_deadline_s
+        deadline = self.plan.total_s
         while self.inflight > 0 and self.elapsed() < deadline:
             self._sleep(poll_s)
         return self.inflight == 0, self.inflight

@@ -72,3 +72,29 @@ def test_finish_without_admit_and_censoring(plan):
     assert not g.is_censored(100, 250)
     with pytest.raises(RuntimeError):
         AdmissionGate(plan, clk).elapsed()
+
+
+def test_refresh_admission_crosses_phase_and_closes_at_boundary(plan):
+    clk = Clock()
+    g = AdmissionGate(plan, clk, clk.sleep)
+    g.start(t0=99.0)
+    clk.t = 99 + plan.warmup_end_s - 0.1
+    assert g.try_admit() == WARMUP
+    clk.t += 0.2
+    assert g.refresh_admission(WARMUP) == MEASURE
+    assert g.admitted[WARMUP] == 0 and g.admitted[MEASURE] == 1
+    clk.t = 99 + plan.measure_end_s
+    assert g.refresh_admission(MEASURE) is None
+    assert g.admitted[MEASURE] == 0 and g.inflight == 1
+    g.finish()
+    assert g.inflight == 0
+
+
+def test_drain_does_not_extend_deadline(plan):
+    clk = Clock()
+    g = AdmissionGate(plan, clk, clk.sleep)
+    g.start()
+    g.try_admit()
+    clk.t = 100 + plan.measure_end_s + 10
+    assert g.drain(poll_s=1) == (False, 1)
+    assert clk.t == 100 + plan.total_s

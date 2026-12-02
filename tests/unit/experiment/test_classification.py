@@ -30,13 +30,15 @@ def err(code, reason=None):
     (418, None, {}, c.ANOMALY, "HTTP_418"),
 ])
 def test_http_classes(status, body, headers, cls, reason):
-    r = c.classify_purchase_response(status, body, headers)
+    if "status" in (body or {}):
+        body = {**body, "reservation_id": "a9b4ad80-90d4-46bb-bbe8-a04bcfbe9ba8"}
+    r = c.classify_purchase_response(status, body, headers, scenario="C" if status == 202 else "A")
     assert (r.cls, r.reason) == (cls, reason)
 
 
 def test_transport_error_and_timeout_are_errors():
-    assert c.classify_purchase_response(None, None).cls == c.ERROR
-    assert c.classify_purchase_response(200, {}, transport_error=True).cls == c.ERROR
+    assert c.classify_purchase_response(None, None, scenario="A").cls == c.ERROR
+    assert c.classify_purchase_response(200, {}, scenario="A", transport_error=True).cls == c.ERROR
 
 
 def test_out_of_stock_is_not_technical_error():
@@ -53,3 +55,14 @@ def test_final_class():
     r = c.final_class_from_reservation({"status": "CANCELLED", "cancel_reason": "PAYMENT_ERROR"}, tickets_ok=False)
     assert (r.cls, r.reason) == (c.CANCELLED, "PAYMENT_ERROR")
     assert c.final_class_from_reservation({"status": "WEIRD"}, tickets_ok=True).cls == c.ANOMALY
+
+
+@pytest.mark.parametrize("scenario,status,state", [
+    ("A", 201, "PENDING_PAYMENT"),
+    ("B", 202, "PENDING_PAYMENT"),
+    ("C", 201, "CONFIRMED"),
+    ("C", 202, "CONFIRMED"),
+])
+def test_wrong_scenario_status_is_anomaly(scenario, status, state):
+    r = c.classify_purchase_response(status, {"status": state, "reservation_id": "a9b4ad80-90d4-46bb-bbe8-a04bcfbe9ba8"}, scenario=scenario)
+    assert r.cls == c.ANOMALY

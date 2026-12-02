@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Mapping
+from uuid import UUID
 
 # Classes finais de uma tentativa de compra
 CONFIRMED = "CONFIRMED"
@@ -46,11 +47,30 @@ def _error(body: Any) -> tuple[str | None, str | None]:
     return None, None
 
 
+def valid_uuid(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
+def valid_reservation(body: Any) -> bool:
+    return (
+        isinstance(body, Mapping)
+        and valid_uuid(body.get("reservation_id"))
+        and body.get("status") in ("PENDING_PAYMENT", *TERMINAL_STATUSES)
+    )
+
+
 def classify_purchase_response(
     status: int | None,
     body: Any,
     headers: Mapping[str, str] | None = None,
     *,
+    scenario: str,
     transport_error: bool = False,
 ) -> HttpClass:
     """Classifica a resposta de POST /purchases. status=None => erro de transporte/timeout."""
@@ -59,12 +79,16 @@ def classify_purchase_response(
     lowered = {k.lower(): v for k, v in (headers or {}).items()}
     code, reason = _error(body)
     if status in (201, 202):
-        if isinstance(body, Mapping) and body.get("status") in ("PENDING_PAYMENT", *TERMINAL_STATUSES):
+        expected = 202 if scenario == "C" else 201
+        states = ("PENDING_PAYMENT",) if scenario == "C" else TERMINAL_STATUSES
+        if status == expected and valid_reservation(body) and body["status"] in states:
             return HttpClass(ACCEPTED)
         return HttpClass(ANOMALY, f"HTTP_{status}_BAD_BODY")
     if status == 200:
         if lowered.get("idempotent-replayed", "").lower() == "true":
-            return HttpClass(REPLAY)
+            if valid_reservation(body):
+                return HttpClass(REPLAY)
+            return HttpClass(ANOMALY, "HTTP_200_BAD_REPLAY_BODY")
         return HttpClass(ANOMALY, "HTTP_200_WITHOUT_REPLAY_HEADER")
     if status == 409:
         if code == "OUT_OF_STOCK":

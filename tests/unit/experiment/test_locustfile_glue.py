@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.unit.experiment.test_flow import PEND, CONF, RID
+from tests.unit.experiment.test_flow import PEND, CONF, RID, tickets
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -41,11 +41,11 @@ class FakeClient:
         self.calls.append((method, url, name))
         if name == "purchase":
             self.q = json["quantity"]
-            return FakeResp(202, PEND)
+            return FakeResp(202, {**PEND, "quantity": self.q, "event_id": "e1"})
         if name == "poll_reservation":
-            return FakeResp(200, CONF)
+            return FakeResp(200, {**CONF, "quantity": self.q, "event_id": "e1"})
         if name == "poll_tickets":
-            return FakeResp(200, [{}] * self.q)
+            return FakeResp(200, tickets(self.q, event_id="e1"))
         return FakeResp(200, [])
 
 
@@ -67,7 +67,7 @@ def lf(tmp_path, monkeypatch):
     gevent = types.ModuleType("gevent")
     gevent.sleep = lambda s: None
     gevent.spawn = lambda f, *a: types.SimpleNamespace(run=f(*a))
-    gevent.joinall = lambda jobs: None
+    gevent.joinall = lambda jobs, **kw: None
     monkeypatch.setitem(sys.modules, "locust", locust)
     monkeypatch.setitem(sys.modules, "gevent", gevent)
     ev = tmp_path / "events.json"
@@ -107,3 +107,149 @@ def test_user_task_writes_records_and_fires_e2e(lf):
     assert {c[1].split(":")[2].split("/")[0] for c in user.client.calls} == {"8002", "8004"}  # reservation + ticket
     assert mod._state["gate"].inflight == 0
     assert any(",catalog," in l for l in reqs)    # n=0 emite consulta de catalogo
+
+
+
+def test_duplicate_scheduled_before_original_and_joined(lf, monkeypatch):
+    from tests.experiment.workload import Operation
+
+    mod, fired, run_dir, _ = lf
+    mod.events.test_start.ls[0](environment=types.SimpleNamespace(events=types.SimpleNamespace(request=types.SimpleNamespace(fire=lambda **kw: fired.append(kw)))))
+    s = mod._state
+    fault = types.SimpleNamespace(name="http_duplicate", inject_at_s=30, duplicate_window_s=10)
+    s["cfg"] = types.SimpleNamespace(profile=types.SimpleNamespace(fault=fault))
+    now = s["plan"].fault_time_s(30)
+    monkeypatch.setattr(s["gate"], "elapsed", lambda: now)
+    operation = Operation(1, "run2026-1", "e1", 0, 1, True, True)
+    monkeypatch.setattr(s["generator"], "next_operation", lambda: operation)
+    order, jobs = [], []
+    def spawn(fn, *args):
+        order.append("scheduled")
+        job = (fn, args)
+        jobs.append(job)
+        return job
+    def joinall(pending, *, raise_error):
+        assert raise_error and pending == jobs
+        for fn, args in pending:
+            fn(*args)
+        order.append("joined")
+    monkeypatch.setattr(mod.gevent, "spawn", spawn)
+    monkeypatch.setattr(mod.gevent, "joinall", joinall)
+    user = mod.PurchaseUser.__new__(mod.PurchaseUser)
+    user.client = FakeClient()
+    user.on_start()
+    real = user.flow.run_purchase
+    def run(*args, **kwargs):
+        order.append(kwargs.get("attempt_kind", "original"))
+        return real(*args, **kwargs)
+    monkeypatch.setattr(user.flow, "run_purchase", run)
+    user.purchase()
+    assert order == ["scheduled", "original", "duplicate", "joined"]
+    assert s["gate"].inflight == 0
+    mod.events.test_stop.ls[0](environment=None)
+    import csv
+    with (run_dir / "purchases.csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert {r["attempt_id"] for r in rows} == {"1.0", "1.1"}
+    assert len({r["idempotency_key"] for r in rows}) == 1
+
+
+def test_catalog_crossing_end_does_not_emit_purchase(lf, monkeypatch):
+    mod, fired, run_dir, _ = lf
+    mod.events.test_start.ls[0](environment=types.SimpleNamespace(events=types.SimpleNamespace(request=types.SimpleNamespace(fire=lambda **kw: fired.append(kw)))))
+    s = mod._state
+    now = [s["plan"].measure_end_s - 0.1]
+    monkeypatch.setattr(s["gate"], "elapsed", lambda: now[0])
+    user = mod.PurchaseUser.__new__(mod.PurchaseUser)
+    user.client = FakeClient()
+    user.on_start()
+    original = user.flow.catalog_query
+    def catalog(phase):
+        result = original(phase)
+        now[0] += 0.2
+        return result
+    monkeypatch.setattr(user.flow, "catalog_query", catalog)
+    user.purchase()
+    assert s["gate"].inflight == 0
+    assert s["gate"].admitted["measure"] == 0
+    assert s["purchases"].rows == 0 and s["requests"].rows == 1
+    mod.events.test_stop.ls[0](environment=None)
+
+
+def test_completion_during_drain_is_recorded(lf, monkeypatch):
+    mod, fired, run_dir, _ = lf
+    mod.events.test_start.ls[0](environment=types.SimpleNamespace(events=types.SimpleNamespace(request=types.SimpleNamespace(fire=lambda **kw: fired.append(kw)))))
+    s = mod._state
+    now = [s["plan"].measure_end_s - 1]
+    monkeypatch.setattr(s["gate"], "elapsed", lambda: now[0])
+    user = mod.PurchaseUser.__new__(mod.PurchaseUser)
+    user.client = FakeClient()
+    user.on_start()
+    original = user.flow.run_purchase
+    def purchase(*args, **kwargs):
+        result = original(*args, **kwargs)
+        now[0] += 2
+        return result
+    monkeypatch.setattr(user.flow, "run_purchase", purchase)
+    user.purchase()
+    mod.events.test_stop.ls[0](environment=None)
+    import csv
+    with (run_dir / "purchases.csv").open() as stream:
+        row = next(csv.DictReader(stream))
+    assert row["phase"] == "measure" and row["completed_in_drain"] == "True"
+
+
+@pytest.fixture
+def real_gevent():
+    gevent = pytest.importorskip("gevent")
+    from gevent.event import Event
+    return gevent, Event
+
+
+def test_duplicate_overlaps_original_with_real_greenlets(real_gevent, lf, monkeypatch):
+    from tests.experiment.workload import Operation
+
+    gevent, Event = real_gevent
+    mod, fired, run_dir, _ = lf
+    monkeypatch.setitem(sys.modules, "gevent", gevent)
+    monkeypatch.setattr(mod, "gevent", gevent)
+    mod.events.test_start.ls[0](environment=types.SimpleNamespace(events=types.SimpleNamespace(request=types.SimpleNamespace(fire=lambda **kw: fired.append(kw)))))
+    s = mod._state
+    fault = types.SimpleNamespace(name="http_duplicate", inject_at_s=30, duplicate_window_s=10)
+    s["cfg"] = types.SimpleNamespace(profile=types.SimpleNamespace(fault=fault))
+    monkeypatch.setattr(s["gate"], "elapsed", lambda: s["plan"].fault_time_s(30))
+    op = Operation(1, "run2026-1", "e1", 0, 1, True, True)
+    monkeypatch.setattr(s["generator"], "next_operation", lambda: op)
+    original_started, duplicate_started = Event(), Event()
+
+    class ConcurrentClient(FakeClient):
+        def request(self, method, url, name, **kwargs):
+            if name == "purchase":
+                if not original_started.is_set():
+                    original_started.set()
+                    assert duplicate_started.wait(timeout=1), "Duplicata não sobrepôs o POST original"
+                else:
+                    duplicate_started.set()
+            return super().request(method, url, name, **kwargs)
+
+    user = mod.PurchaseUser.__new__(mod.PurchaseUser)
+    user.client = ConcurrentClient()
+    user.on_start()
+    user.purchase()
+    assert duplicate_started.is_set()
+    assert s["gate"].inflight == 0 and s["purchases"].rows == 2
+    mod.events.test_stop.ls[0](environment=None)
+
+
+def test_shape_uses_gate_clock_not_locust_clock(lf, monkeypatch):
+    mod, fired, run_dir, _ = lf
+    env = types.SimpleNamespace(runner=types.SimpleNamespace(user_count=50))
+    mod.events.test_start.ls[0](environment=env)
+    s = mod._state
+    assert s["gate"]._t0 == s["t0"]
+    monkeypatch.setattr(s["generator_sampler"], "sample", lambda users: None)
+    monkeypatch.setattr(s["gate"], "elapsed", lambda: s["plan"].measure_end_s)
+    shape = mod.ExperimentShape()
+    assert shape.tick() is None
+    assert s["normal_shape_end"]
+    mod.events.test_stop.ls[0](environment=None)

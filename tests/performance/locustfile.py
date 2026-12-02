@@ -61,8 +61,8 @@ def _on_start(environment, **_):
     d = _state["run_dir"]
     _state["purchases"] = CsvSink(d / "purchases.csv", PURCHASE_COLUMNS)
     _state["requests"] = CsvSink(d / "requests.csv", REQUEST_COLUMNS)
-    _state["gate"].start()
     _state["t0"] = time.monotonic()
+    _state["gate"].start(_state["t0"])
     # CLOCK_MONOTONIC e compartilhado entre processos no Linux: o runner usa este t0 para agendar falhas.
     from tests.experiment.manifest import write_json_atomic
     write_json_atomic(d / "phase_clock.json", {"t0_monotonic": _state["t0"],
@@ -136,28 +136,44 @@ class PurchaseUser(HttpUser):
         if phase is None:                # admissao encerrada: usuario ocioso ate o fim da drenagem
             gevent.sleep(0.05)
             return
+        jobs = []
         try:
             op = gen.next_operation()
             deadline_abs = s["t0"] + plan.total_s
             if gen.should_issue_catalog_query(op.n):
                 self.flow.catalog_query(phase)
-            rec = self.flow.run_purchase(op, phase, deadline_abs=deadline_abs)
-            jobs = []
+            phase = gate.refresh_admission(phase)
+            if phase is None:
+                return
             fault = s["cfg"].profile.fault
             if fault and fault.name == "http_duplicate" and op.duplicate_candidate and phase == MEASURE:
                 start = plan.fault_time_s(fault.inject_at_s)
-                if start <= gate.elapsed() <= start + fault.duplicate_window_s:
+                if start <= gate.elapsed() < start + fault.duplicate_window_s:
+                    # Agenda antes da original; ambas podem progredir durante I/O.
                     jobs.append(gevent.spawn(self._duplicate, op, phase, deadline_abs))
-            s["purchases"].write(rec)
+            rec = self.flow.run_purchase(op, phase, deadline_abs=deadline_abs)
+            self._record_purchase(rec)
             self._fire_e2e(rec)
-            gevent.joinall(jobs)
         finally:
-            gate.finish()
+            try:
+                gevent.joinall(jobs, raise_error=True)
+            finally:
+                gate.finish()
 
     def _duplicate(self, op, phase, deadline_abs):
         rec = self.flow.run_purchase(op, phase, attempt_kind="duplicate", attempt_index=1,
                                      deadline_abs=deadline_abs)
-        _state["purchases"].write(rec)
+        self._record_purchase(rec)
+
+    @staticmethod
+    def _record_purchase(rec):
+        s = _state
+        elapsed = s["gate"].elapsed()
+        rec.completed_in_drain = (
+            not rec.censored
+            and s["plan"].measure_end_s <= elapsed <= s["plan"].total_s
+        )
+        s["purchases"].write(rec)
 
     @staticmethod
     def _fire_e2e(rec):
@@ -176,7 +192,7 @@ class ExperimentShape(LoadTestShape):
         if "plan" not in s:
             return 0, 1
         plan, gate = s["plan"], s["gate"]
-        t = self.get_run_time()
+        t = gate.elapsed()
         s["generator_sampler"].sample(s["env"].runner.user_count)
         if t < plan.measure_end_s:
             return plan.target_users(t), max(plan.ramp_per_s, 1)

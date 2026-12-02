@@ -50,15 +50,24 @@ def ok(status, body, headers=None):
     return HttpResult(status, body, headers or {})
 
 
-PEND = {"reservation_id": RID, "status": "PENDING_PAYMENT", "quantity": 2}
+PEND = {"reservation_id": RID, "status": "PENDING_PAYMENT", "quantity": 2, "event_id": "ev1"}
 CONF = {**PEND, "status": "CONFIRMED"}
+
+
+def tickets(q, *, reservation_id=RID, event_id="ev1"):
+    return [
+        {"id": f"00000000-0000-4000-8000-{i:012d}",
+         "reservation_id": reservation_id, "event_id": event_id,
+         "sequence_number": i}
+        for i in range(1, q + 1)
+    ]
 
 
 def test_async_c_confirmed_with_polling_and_tickets():
     flow, reqs, clk = make({
         "purchase": [ok(202, PEND)],
         "poll_reservation": [ok(200, PEND), ok(200, PEND), ok(200, CONF)],
-        "poll_tickets": [ok(200, [{}]), ok(200, [{}, {}])],
+        "poll_tickets": [ok(200, tickets(1)), ok(200, tickets(2))],
     })
     r = flow.run_purchase(op(), "measure")
     assert r.outcome_class == cl.CONFIRMED and r.polling_count == 3 and r.ticket_queries == 2
@@ -69,7 +78,7 @@ def test_async_c_confirmed_with_polling_and_tickets():
 
 
 def test_sync_ab_terminal_no_polling():
-    flow, reqs, _ = make({"purchase": [ok(201, CONF)], "poll_tickets": [ok(200, [{}, {}])]}, scenario="A")
+    flow, reqs, _ = make({"purchase": [ok(201, CONF)], "poll_tickets": [ok(200, tickets(2))]}, scenario="A")
     r = flow.run_purchase(op(), "measure")
     assert r.outcome_class == cl.CONFIRMED and r.polling_count == 0 and r.ticket_queries == 1
     assert [x.name for x in reqs] == ["purchase", "poll_tickets"]
@@ -98,7 +107,7 @@ def test_e2e_timeout_has_no_latency_and_is_censored():
 
 
 def test_tickets_never_complete_is_timeout():
-    flow, _, _ = make({"purchase": [ok(201, CONF)], "poll_tickets": [ok(200, [{}])]}, scenario="A")
+    flow, _, _ = make({"purchase": [ok(201, CONF)], "poll_tickets": [ok(200, tickets(1))]}, scenario="A")
     r = flow.run_purchase(op(), "measure")
     assert r.outcome_class == cl.E2E_TIMEOUT and r.reason == "TICKETS_INCOMPLETE" and r.e2e_latency_ms is None
 
@@ -130,10 +139,10 @@ def test_non_accepted_never_polls(res, cls, reason):
 
 
 def test_request_shape_and_idempotency_header_and_timeouts():
-    flow, _, _ = make({"purchase": [ok(201, {**PEND, "status": "CANCELLED", "cancel_reason": "PAYMENT_ERROR"})]})
+    flow, _, _ = make({"purchase": [ok(201, {**PEND, "status": "CANCELLED", "cancel_reason": "PAYMENT_ERROR"})]}, scenario="A")
     flow.run_purchase(op(), "warmup")
     name, url, timeout, headers = flow.t.calls[0]
-    assert url == "http://127.0.0.1:8002/api/purchases" and headers == {"Idempotency-Key": "run2026-7"}
+    assert url == "http://127.0.0.1:8000/api/purchases" and headers == {"Idempotency-Key": "run2026-7"}
     assert timeout == 10
 
 
@@ -153,3 +162,48 @@ def test_ab_only_endpoints_unreachable_from_flow():
     flow, _, _ = make({})
     with pytest.raises(Exception):
         flow._call("POST", "payments", "x", op=None, attempt_id=None, phase="measure", timeout=1)
+
+
+@pytest.mark.parametrize("body", [
+    {"status": "PENDING_PAYMENT", "event_id": "ev1", "quantity": 2},
+    {**PEND, "quantity": 1},
+    {**PEND, "event_id": "wrong"},
+])
+def test_invalid_purchase_identity_is_anomaly(body):
+    flow, reqs, _ = make({"purchase": [ok(202, body)]})
+    assert flow.run_purchase(op(), "measure").outcome_class == cl.ANOMALY
+    assert len(reqs) == 1
+
+
+@pytest.mark.parametrize("body", [
+    [{}, {}],
+    [tickets(2)[0]] * 2,
+    tickets(2, event_id="wrong"),
+    tickets(2, reservation_id="wrong"),
+    [tickets(2)[0], {**tickets(2)[1], "sequence_number": 1}],
+])
+def test_invalid_ticket_identity_is_anomaly(body):
+    flow, _, _ = make({"purchase": [ok(201, CONF)], "poll_tickets": [ok(200, body)]}, scenario="A")
+    r = flow.run_purchase(op(), "measure")
+    assert r.outcome_class == cl.ANOMALY
+    assert r.reason == "INVALID_TICKET_IDENTITIES"
+    assert r.e2e_latency_ms is None
+
+
+def test_poll_cannot_confirm_another_reservation():
+    flow, _, _ = make({"purchase": [ok(202, PEND)], "poll_reservation": [ok(200, {**CONF, "reservation_id": "00000000-0000-4000-8000-000000000001"})]})
+    r = flow.run_purchase(op(), "measure")
+    assert r.outcome_class == cl.ANOMALY
+    assert r.reason == "INVALID_RESERVATION_POLL"
+
+
+@pytest.mark.parametrize("scenario,script,deadline", [
+    ("A", {"purchase": [ok(201, CONF)]}, 0.005),
+    ("C", {"purchase": [ok(202, PEND)], "poll_reservation": [ok(200, CONF)]}, 0.115),
+    ("A", {"purchase": [ok(201, CONF)], "poll_tickets": [ok(200, tickets(2))]}, 0.015),
+])
+def test_response_after_deadline_never_confirms(scenario, script, deadline):
+    flow, _, clk = make(script, scenario=scenario)
+    r = flow.run_purchase(op(), "measure", deadline_abs=clk.t + deadline)
+    assert r.outcome_class == cl.E2E_TIMEOUT and r.censored
+    assert r.e2e_latency_ms is None
