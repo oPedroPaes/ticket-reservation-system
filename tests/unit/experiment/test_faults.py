@@ -392,3 +392,18 @@ def test_timeline_rejects_retroactive_inversion():
     tl.mark("restore_start", offset_s=10)
     with pytest.raises(TimelineError):
         tl.mark("unavailability_confirmed", offset_s=11)
+
+
+def test_container_authorization_failure_skips_false_restore():
+    ctx, tl, _, _ = make_ctx(
+        probe_unavailable=lambda: False,
+        probe_ready=lambda: True,
+        restore_required=lambda: False,
+    )
+    def deny(*args):
+        raise GuardError("autorização negada")
+    ctx.docker.act = deny
+    with pytest.raises(GuardError, match="autorização negada"):
+        build_injector(FaultSpec("postgres_restart", 30, 10), ctx).run()
+    assert "restore_start" not in tl.marks
+    assert "ready_effective" not in tl.marks

@@ -77,12 +77,7 @@ class OperationalDocker:
         return running
 
     def _intervention_proof(self, service, records):
-        if service == "redis":
-            return self.probes.proof(
-                records, require_http=False
-            )
-
-        return self.probes.proof(records)
+        return self.probes.proof(records, require_http=False)
 
     def act(self, logical, action):
         service = self._service(logical)
@@ -189,9 +184,7 @@ class OperationalDocker:
         service = self._service(logical)
 
         if self.active is None:
-            # Authorization may have failed before any command.
-            # Do not hide that original error with a restoration error.
-            return self.is_running(logical)
+            raise GuardError("No matching restoration")
 
         require(
             self.active == service,
@@ -203,6 +196,8 @@ class OperationalDocker:
 
         if not state["Running"]:
             return False
+
+        require(self.down_seen, "No observed component outage")
 
         health = state.get("Health")
 
@@ -246,7 +241,9 @@ class OperationalDocker:
 
         # A transient probe failure must not be marked ready.
         try:
-            after = self._intervention_proof(service, records)
+            after = self.probes.proof(
+                records, require_http=(service != "redis")
+            )
 
         except Exception:
             return False
@@ -314,6 +311,8 @@ def run_container_fault(spec, timeline, docker, **timing):
     ctx.probe_unavailable = (
         lambda: docker.unavailable(injector.target)
     )
+
+    ctx.restore_required = lambda: docker.stop_requested_at is not None
 
     ctx.probe_ready = (
         lambda: docker.ready(injector.target)

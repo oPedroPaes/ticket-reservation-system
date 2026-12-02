@@ -232,3 +232,37 @@ def test_amqp_insufficient_candidates_prevents_publication(
         asyncio.run(control.publish_duplicates())
 
     assert not (tmp_path / "duplicates.jsonl").exists()
+
+
+def test_transient_payment_503_retries_with_authorization():
+    calls = []
+    statuses = iter([503, 503, 200])
+    control = PaymentFaultControl(
+        "A", lambda: calls.append("authorize"),
+        post=lambda *a, **kw: calls.append("post") or response("slow", next(statuses)),
+        sleep=lambda seconds: calls.append(seconds),
+    )
+    assert control.set_mode("slow")
+    assert calls == ["authorize", "post", 0.25, "authorize", "post", 0.25, "authorize", "post"]
+
+
+def test_failed_activation_and_restore_preserve_original_error():
+    def post(url, **kw):
+        return response(kw["json"]["mode"], 503 if kw["json"]["mode"] == "slow" else 400)
+    control = PaymentFaultControl("A", lambda: None, post=post, sleep=lambda _: None)
+    tl = timeline("payment_slow")
+    with pytest.raises(GuardError, match="503"):
+        control.run(FaultSpec("payment_slow", 30, 10), tl)
+    assert "ready_effective" not in tl.marks
+    assert any("400" in note for note in tl.notes)
+
+
+def test_failed_authorization_does_not_fake_restoration():
+    def deny():
+        raise GuardError("identity mismatch")
+    control = PaymentFaultControl("A", deny, post=lambda *a, **kw: pytest.fail("unexpected POST"))
+    tl = timeline("payment_slow")
+    with pytest.raises(GuardError, match="identity"):
+        control.run(FaultSpec("payment_slow", 30, 10), tl)
+    assert "restore_start" not in tl.marks
+    assert "ready_effective" not in tl.marks

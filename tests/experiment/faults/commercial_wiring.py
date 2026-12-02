@@ -135,7 +135,7 @@ def build_commercial_control(
 
     def authorize():
         records = identity.verify()
-        probes.proof(records)
+        probes.proof(records, require_http=False)
         identity.verify()
 
     if name in (

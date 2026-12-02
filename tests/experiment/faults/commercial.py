@@ -45,6 +45,7 @@ class PaymentFaultControl:
         authorize,
         *,
         post=None,
+        sleep=time.sleep,
     ):
         require(
             scenario in PAYMENT_PORTS,
@@ -58,6 +59,7 @@ class PaymentFaultControl:
         )
 
         self.post = post or self._post
+        self.sleep = sleep
 
     @staticmethod
     def _post(url, **kwargs):
@@ -67,24 +69,43 @@ class PaymentFaultControl:
         ) as client:
             return client.post(url, **kwargs)
 
-    def set_mode(self, mode):
+    def set_mode(self, mode, *, on_request=None, note=None):
         require(
             mode in PAYMENT_MODES,
             "Unsupported payment fault mode",
         )
 
-        self.authorize()
-
-        response = self.post(
-            self.url,
-            json={"mode": mode},
-            timeout=5.0,
-        )
+        # O contrato define uma atribuição de modo, não uma compra.
+        # Repetir somente HTTP 503, com limite explícito e nova autorização.
+        for attempt in range(1, 4):
+            self.authorize()
+            if on_request is not None:
+                on_request()
+            started = time.monotonic()
+            if note is not None:
+                note(f"payment mode={mode} attempt={attempt} request_monotonic={started}")
+            response = self.post(
+                self.url,
+                json={"mode": mode},
+                timeout=5.0,
+            )
+            if note is not None:
+                note(f"payment mode={mode} attempt={attempt} HTTP={response.status_code} "
+                     f"response_monotonic={time.monotonic()}")
+                if response.status_code == 503:
+                    try:
+                        error = response.json()
+                    except ValueError:
+                        error = None
+                    if isinstance(error, dict):
+                        note(f"payment HTTP 503 code={error.get('code')} reason={error.get('reason')}")
+            if response.status_code != 503 or attempt == 3:
+                break
+            self.sleep(0.25)
 
         require(
             response.status_code == 200,
-            f"Payment configuration returned "
-            f"{response.status_code}",
+            f"Payment configuration returned {response.status_code}",
         )
 
         payload = response.json()
@@ -124,8 +145,17 @@ class PaymentFaultControl:
 
         timeline.mark("intervention_start")
 
+        requested = False
+        activated = False
+        original_error = None
+
+        def mark_requested():
+            nonlocal requested
+            requested = True
+
         try:
-            self.set_mode(mode)
+            self.set_mode(mode, on_request=mark_requested, note=timeline.note)
+            activated = True
 
             timeline.note(
                 f"Payment mode confirmed: {mode}. "
@@ -134,15 +164,27 @@ class PaymentFaultControl:
             )
 
             timeline.mark("unavailability_confirmed")
-
             sleep(fault.duration_s)
 
+        except BaseException as exc:
+            original_error = exc
+            raise
+
         finally:
-            timeline.mark("restore_start")
-
-            self.set_mode("normal")
-
-            timeline.mark("ready_effective")
+            # Se houve POST, a alteração pode ter ocorrido mesmo sem resposta.
+            # Uma falha anterior ao POST não exige restauração.
+            if requested:
+                timeline.mark("restore_start")
+                try:
+                    self.set_mode("normal", note=timeline.note)
+                    if activated:
+                        timeline.mark("ready_effective")
+                    else:
+                        timeline.note("Modo normal confirmado sem ativação comprovada.")
+                except BaseException as exc:
+                    timeline.note(f"Falha de restauração: {type(exc).__name__}: {exc}")
+                    if original_error is None:
+                        raise
 
 
 def validate_duplicate_candidate(row):
@@ -227,10 +269,12 @@ class AmqpDuplicateControl:
         self.clock = clock
 
     async def publish_duplicates(self):
-        self.authorize()
+        # As sondas síncronas podem abrir um loop próprio para o Redis.
+        # Executá-las fora do loop de publicação evita asyncio.run aninhado.
+        await asyncio.to_thread(self.authorize)
 
-        candidates = list(
-            self.select_candidates(self.expected_count)
+        candidates = await asyncio.to_thread(
+            lambda: list(self.select_candidates(self.expected_count))
         )
 
         require(
@@ -267,7 +311,7 @@ class AmqpDuplicateControl:
             async with self.channel_factory() as channel:
 
                 for service, event in validated:
-                    self.authorize_connected()
+                    await asyncio.to_thread(self.authorize_connected)
 
                     publisher = self.publisher_factory(
                         channel,
@@ -310,7 +354,7 @@ class AmqpDuplicateControl:
 
                         stream.flush()
 
-        self.authorize()
+        await asyncio.to_thread(self.authorize)
 
         return len(validated)
 

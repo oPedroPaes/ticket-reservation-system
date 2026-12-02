@@ -366,3 +366,16 @@ def test_restoration_attempted_even_if_callback_fails():
 
     assert calls[-1][1] == "start"
     assert identity.records["redis"]["State"]["Running"]
+
+
+def test_failed_authorization_does_not_mark_restoration():
+    docker, _, probes, calls = setup()
+    probes.error = GuardError("Wrong database")
+    clock = Clock()
+    tl = FaultTimeline("postgres_restart", 10, t0_monotonic=0, clock=clock)
+    with pytest.raises(GuardError, match="Wrong database"):
+        run_container_fault(FaultSpec("postgres_restart", 30, 10), tl, docker,
+                            clock=clock, sleep=clock.sleep)
+    assert calls == []
+    assert "restore_start" not in tl.marks
+    assert "ready_effective" not in tl.marks

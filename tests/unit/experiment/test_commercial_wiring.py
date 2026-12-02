@@ -79,7 +79,7 @@ def dependencies():
     )
 
     probes = SimpleNamespace(
-        proof=lambda records: calls.append("proof"),
+        proof=lambda records, *, require_http=True: calls.append(("proof", require_http)),
     )
 
     return identity, probes, calls
@@ -104,7 +104,7 @@ def test_payment_authorization_wiring(tmp_path):
 
     assert calls == [
         "verify",
-        "proof",
+        ("proof", False),
         "verify",
     ]
 
@@ -179,8 +179,12 @@ def test_confirmed_duplicate_preserves_identity(
 
     path = tmp_path / "duplicates.jsonl"
 
+    def authorize():
+        # Reproduz a sonda real que usa asyncio.run para o Redis.
+        asyncio.run(asyncio.sleep(0))
+
     control = commercial.AmqpDuplicateControl(
-        lambda: None,
+        authorize,
         lambda count: [{"service": "reservation"}],
         channel_factory,
         path,

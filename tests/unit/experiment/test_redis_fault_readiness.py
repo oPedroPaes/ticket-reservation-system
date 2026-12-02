@@ -176,16 +176,36 @@ def test_redis_intervention_uses_fresh_identity(
     assert result["revisions"] == env.revisions
 
 
-def test_other_interventions_preserve_http_check(
-    probes_c, monkeypatch
+@pytest.mark.parametrize("service", ["postgres", "rabbitmq", "reservation-http", "payment-worker"])
+def test_other_interventions_use_prepared_identity_under_load(
+    probes_c, monkeypatch, service
 ):
-    docker, probes, records, _, _ = probes_c
-
-    monkeypatch.setattr(
-        probes, "_http_ready", unavailable_http
-    )
-
+    docker, probes, records, env, _ = probes_c
+    with pytest.raises(GuardError):
+        docker._intervention_proof(service, records)
+    probes.proof(records)
+    monkeypatch.setattr(probes, "_http_ready", unavailable_http)
+    result = docker._intervention_proof(service, records)
+    assert result["revisions"] == env.revisions
     with pytest.raises(HTTPError):
+        probes.proof(records)
+
+
+def test_fast_proof_rejects_changed_operational_target(probes_c, monkeypatch):
+    docker, probes, records, _, _ = probes_c
+    probes.proof(records)
+    monkeypatch.setattr(operational_probes, "target", lambda: None)
+    with pytest.raises(GuardError, match="target"):
+        docker._intervention_proof("postgres", records)
+
+
+def test_failed_full_proof_invalidates_cached_preparation(probes_c, monkeypatch):
+    docker, probes, records, _, _ = probes_c
+    probes.proof(records)
+    monkeypatch.setattr(probes, "_http_ready", unavailable_http)
+    with pytest.raises(HTTPError):
+        probes.proof(records)
+    with pytest.raises(GuardError, match="Preparação"):
         docker._intervention_proof("postgres", records)
 
 

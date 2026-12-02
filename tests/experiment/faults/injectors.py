@@ -29,6 +29,7 @@ class InjectionContext:
     confirm_timeout_s: float = 30.0
     ready_timeout_s: float = 120.0
     poll_s: float = 0.2
+    restore_required: Callable[[], bool] | None = None
 
 
 def _wait(pred, ctx: InjectionContext, timeout: float) -> bool:
@@ -70,6 +71,7 @@ class ContainerOutage(Injector):
 
         tl.mark("intervention_start")
 
+        original_error = None
         try:
             rc, out = c.docker.act(self.target, self.action)
 
@@ -92,34 +94,40 @@ class ContainerOutage(Injector):
             c.sleep(self.spec.duration_s or 0)
 
         except BaseException as exc:
+            original_error = exc
             tl.note(f"falha de intervencao: {type(exc).__name__}: {exc}")
             raise
 
         finally:
-            tl.mark("restore_start")
+            if c.restore_required is None or c.restore_required():
+                self._restore(original_error)
 
-            try:
-                if not c.docker.is_running(self.target):
-                    rc, out = c.docker.act(self.target, "start")
+    def _restore(self, original_error):
+        c, tl = self.ctx, self.ctx.timeline
+        tl.mark("restore_start")
+        try:
+            if not c.docker.is_running(self.target):
+                rc, out = c.docker.act(self.target, "start")
 
-                    if rc != 0:
-                        raise GuardError(
-                            f"start de {self.target} falhou: {out[:200]}"
-                        )
-
-                def ready():
-                    return (
-                        c.docker.is_running(self.target)
-                        and c.probe_ready()
+                if rc != 0:
+                    raise GuardError(
+                        f"start de {self.target} falhou: {out[:200]}"
                     )
 
-                if not _wait(ready, c, c.ready_timeout_s):
-                    raise GuardError("prontidao efetiva nao confirmada")
+            def ready():
+                return (
+                    c.docker.is_running(self.target)
+                    and c.probe_ready()
+                )
 
-                tl.mark("ready_effective")
+            if not _wait(ready, c, c.ready_timeout_s):
+                raise GuardError("prontidao efetiva nao confirmada")
 
-            except BaseException as exc:
-                tl.note(f"falha de restauracao: {type(exc).__name__}: {exc}")
+            tl.mark("ready_effective")
+
+        except BaseException as exc:
+            tl.note(f"falha de restauracao: {type(exc).__name__}: {exc}")
+            if original_error is None:
                 raise
 
 

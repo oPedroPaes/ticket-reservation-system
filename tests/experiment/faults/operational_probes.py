@@ -207,15 +207,12 @@ class OperationalProbes:
     def proof(self, records, *, require_http=True):
         """Valida a identidade e a infraestrutura do ambiente.
 
-        A saúde HTTP pode ser verificada separadamente durante
-        intervenções Redis, pois a saturação da aplicação não
-        deve impedir a observação da dependência.
+        Na autorização sob carga, a identidade é revalidada sem
+        exigir saúde HTTP. Em C, exige preparação completa anterior.
+        A preparação e a recuperação completa continuam separadas.
         """
 
         if self.spec.scenario == "C":
-            if not require_http:
-                return self._redis_fault_proof_c(records)
-
             expected = Target(self.spec.project, False)
 
             require(
@@ -223,6 +220,11 @@ class OperationalProbes:
                 "Unexpected operational target",
             )
 
+            if not require_http:
+                return self._redis_fault_proof_c(records)
+
+            # Uma preparação malsucedida não autoriza novas intervenções.
+            self._c_preflight = None
             env = Environment(expected)
             broker = Broker(env)
 
