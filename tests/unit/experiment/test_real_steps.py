@@ -134,3 +134,20 @@ def test_verify_exit_codes_and_report(tmp_path):
     s, _, _, _ = make(tmp_path)
     v = s.verify()
     assert v.exit_code == 0 and v.report == {"violations": [], "drift": 0}
+
+
+def test_run_load_uses_frozen_profiles(tmp_path):
+    from dataclasses import replace
+    from tests.experiment.freeze import FROZEN_PROFILES
+    holder = {}
+    def launch(args, env, cwd):
+        holder["env"] = env
+        from tests.unit.experiment.test_load_validation import write_valid_evidence
+        write_valid_evidence(holder["rd"])
+        return FakeProc(holder["rd"])
+    steps, _, rd, _ = make(tmp_path, launch=launch)
+    holder["rd"] = rd
+    steps.cfg = replace(steps.cfg, extra={"profiles_file": FROZEN_PROFILES})
+    outcome = steps.run_load(rd / "events.json", lambda _: None)
+    assert outcome.exit_code == 0
+    assert holder["env"]["PROFILES_FILE"] == FROZEN_PROFILES

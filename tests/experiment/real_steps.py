@@ -156,7 +156,7 @@ class RealSteps:
             "RUN_ID": self.run_id, "RUN_DIR": str(self.run_dir), "EVENTS_FILE": str(events_path),
             "COMMON_ENV": "common.env",
             "TARGETS_FILE": "tests/config/targets.yaml",
-            "PROFILES_FILE": "tests/config/experiment_profiles.yaml",
+            "PROFILES_FILE": cfg.extra.get("profiles_file", "tests/config/experiment_profiles.yaml"),
             "REPO_ROOT": str(self.root.resolve()), "PYTHONPATH": os.pathsep.join(filter(None, [str(self.root), env.get("PYTHONPATH", "")])),
         })
         stop_timeout = self.cfg.profile.drain_deadline_s + 30

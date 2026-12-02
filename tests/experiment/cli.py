@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from importlib.metadata import version
 from pathlib import Path
 
@@ -30,6 +30,7 @@ from .manifest import (
     write_json_atomic,
 )
 
+from .freeze import FROZEN_PROFILES, authorize_official
 from .matrix import build_matrix, summarize
 from .phases import PhasePlan
 from .routing import load_router
@@ -71,6 +72,7 @@ def parser():
     p.add_argument("--capacity", type=int)
     p.add_argument("--price")
     p.add_argument("--duplicate-count", type=int)
+    p.add_argument("--freeze-file", type=Path)
 
     p.add_argument(
         "--results-root",
@@ -229,10 +231,10 @@ def effective_config(cfg, args, params):
         "load_seed": cfg.load_seed,
         "effective_parameters": params,
         "phase_plan": asdict(plan),
-        "official_ready": False,
+        "official_ready": bool(args.execute_official and cfg.profile.official_ready),
         "profile_official_ready": cfg.profile.official_ready,
         "mode": (
-            "dry_run" if args.dry_run else "pilot"
+            "dry_run" if args.dry_run else "official" if args.execute_official else "pilot"
         ),
     }
 
@@ -257,7 +259,7 @@ def git_metadata(root):
 
 def validate_execution(cfg, args, params):
     require(
-        not args.execute_official,
+        not args.execute_official or args.freeze_file is not None,
         "Official execution blocked until experimental freeze",
     )
 
@@ -293,6 +295,13 @@ def execute_pilot(cfg, args, params, root):
     )
 
     with benchmark_lock():
+        metadata = git_metadata(root)
+        freeze_evidence = None
+        if args.execute_official:
+            freeze_evidence = authorize_official(
+                cfg, params, args.freeze_file, metadata, root=root,
+            )
+            cfg = replace(cfg, extra={**cfg.extra, "profiles_file": FROZEN_PROFILES})
         rabbit_fetch = None
         amqp_channel = None
 
@@ -308,8 +317,6 @@ def execute_pilot(cfg, args, params, root):
                 amqp_channel = build_amqp_channel(
                     os.environ["TCC_BENCHMARK_AMQP_URL"]
                 )
-
-        metadata = git_metadata(root)
 
         run_id = make_run_id(cfg)
 
@@ -344,8 +351,10 @@ def execute_pilot(cfg, args, params, root):
             },
         )
 
-        manifest["official"] = False
-        manifest["execution_mode"] = "pilot"
+        manifest["official"] = bool(args.execute_official)
+        manifest["execution_mode"] = "official" if args.execute_official else "pilot"
+        if freeze_evidence is not None:
+            manifest["freeze"] = freeze_evidence
         manifest["git"] = metadata
         manifest["effective_parameters"] = params
 
@@ -358,10 +367,10 @@ def execute_pilot(cfg, args, params, root):
             effective_config(cfg, args, params)
         )
 
-        recorder.add_limitation(
-            "Uncalibrated pilot; not an official "
-            "experimental observation."
-        )
+        if not args.execute_official:
+            recorder.add_limitation(
+                "Uncalibrated pilot; not an official experimental observation."
+            )
 
         if metadata["dirty"]:
             recorder.add_limitation(
@@ -387,7 +396,7 @@ def execute_pilot(cfg, args, params, root):
                 recorder,
                 runtime.steps,
                 RunnerSettings(
-                    require_official=False,
+                    require_official=args.execute_official,
                 ),
             )
 
@@ -409,7 +418,7 @@ def execute_pilot(cfg, args, params, root):
             "run_id": run_id,
             "run_dir": str(run_dir),
             "state": state,
-            "official": False,
+            "official": bool(args.execute_official),
         }, indent=2))
 
         return 0 if state == "finished" else 1
@@ -424,8 +433,10 @@ def main(argv=None, *, root=ROOT):
             root / "common.env"
         )
 
+        require(not args.execute_official or args.freeze_file is not None,
+                "Official execution blocked until experimental freeze")
         profiles = load_profiles(
-            root / "tests/config/experiment_profiles.yaml",
+            root / (FROZEN_PROFILES if args.execute_official else "tests/config/experiment_profiles.yaml"),
             contract,
         )
 
