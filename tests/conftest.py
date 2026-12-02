@@ -532,6 +532,50 @@ def environment(request, scenario, test_stack, monkeypatch):
     ).copy()
 
     if scenario == "C":
+        from tests.scenario_c_preparation import (
+            allows_fast_preparation,
+        )
+
+        from tests.scenario_c_audit import (
+            validate_expected_queues,
+            wait_resilience_invariants,
+        )
+
+        resilience = (
+            request.node.get_closest_marker("resilience")
+            is not None
+        )
+
+        expected_marker = request.node.get_closest_marker(
+            "expected_error_queues"
+        )
+
+        expected_queues = {}
+
+        if expected_marker is not None:
+            if (
+                not resilience
+                or request.node.get_closest_marker("c_only") is None
+                or len(expected_marker.args) != 1
+                or expected_marker.kwargs
+            ):
+                pytest.fail(
+                    "Expected error queues require a C-only "
+                    "resilience test and one dictionary"
+                )
+
+            expected_queues = validate_expected_queues(
+                expected_marker.args[0]
+            )
+
+        allow_fast_path = allows_fast_preparation(
+            request.node.path,
+            resilience=resilience,
+        )
+
+        if not allow_fast_path:
+            test_stack.quiescent_identity = None
+
         started = time.monotonic()
         test_stack.configure_profile(profile)
 
@@ -542,6 +586,7 @@ def environment(request, scenario, test_stack, monkeypatch):
 
         test_stack.prepared_events = test_stack.prepare(
             seeded="seeded_events" in request.fixturenames,
+            allow_fast_path=allow_fast_path,
         )
 
         try:
@@ -554,10 +599,17 @@ def environment(request, scenario, test_stack, monkeypatch):
 
             test_stack.env.check_identity()
 
-            report = wait_c_invariants(
-                profile,
-                evidence=evidence,
-            )
+            if resilience:
+                report = wait_resilience_invariants(
+                    profile,
+                    evidence,
+                    expected=expected_queues,
+                )
+            else:
+                report = wait_c_invariants(
+                    profile,
+                    evidence=evidence,
+                )
 
             test_stack.env.check_identity()
             test_stack.env.check_redis()
@@ -567,9 +619,10 @@ def environment(request, scenario, test_stack, monkeypatch):
                 == test_stack.env.redis_id
             )
 
-            test_stack.quiescent_identity = dict(
-                test_stack.env.identity
-            )
+            if allow_fast_path:
+                test_stack.quiescent_identity = dict(
+                    test_stack.env.identity
+                )
 
             print(
                 f"[C10 timing] final audit: {time.monotonic() - started:.2f}s",

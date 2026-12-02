@@ -81,6 +81,8 @@ def wait_convergence(invariant_report):
         time.sleep(0.5)
 
 
+@pytest.mark.ab_only
+@pytest.mark.resilience
 def test_redis_crash_and_recovery(
     test_stack,
     scenario_client,
@@ -176,6 +178,8 @@ def test_redis_crash_and_recovery(
     )
 
 
+@pytest.mark.ab_only
+@pytest.mark.resilience
 def test_bidirectional_drift_recovery(
     test_stack,
     scenario_client,
@@ -266,6 +270,8 @@ def test_bidirectional_drift_recovery(
     cancel(client, reservation_id)
 
 
+@pytest.mark.ab_only
+@pytest.mark.resilience
 def test_complete_redis_data_loss(
     test_stack,
     scenario_client,
@@ -349,6 +355,8 @@ def test_complete_redis_data_loss(
     cancel(client, next_reservation)
 
 
+@pytest.mark.ab_only
+@pytest.mark.resilience
 def test_reconciliation_under_continuous_load(
     test_stack,
     seeded_events,

@@ -4,6 +4,7 @@ import asyncio
 import re
 import time
 from decimal import Decimal
+from pathlib import Path
 from uuid import UUID
 
 from ops.scenario_c.config import PROJECT, target
@@ -18,6 +19,19 @@ from ops.seed_data import (
     build_events,
     initialize_redis_events,
 )
+
+
+def allows_fast_preparation(path, *, resilience=False):
+    if resilience:
+        return False
+
+    tests_root = Path(__file__).resolve().parent
+    path = Path(path).resolve()
+
+    return any(
+        path.is_relative_to(tests_root / category)
+        for category in ("functional", "concurrency")
+    )
 
 
 def require_isolated_target(stack):
@@ -78,11 +92,44 @@ def seed_stopped_environment(env, manifest):
                         "SET LOCAL statement_timeout = '30s'"
                     )
 
+                    cursor.execute(
+                        "LOCK TABLE public.events, "
+                        "public.reservations, "
+                        "public.idempotency_keys, "
+                        "public.outbox_events, "
+                        "public.processed_events "
+                        "IN SHARE ROW EXCLUSIVE MODE"
+                    )
+
+                    cursor.execute(
+                        "SELECT count(*) FROM public.events"
+                    )
+
+                    require(
+                        cursor.fetchone()[0] == 0,
+                        "Events table is not empty",
+                    )
+
                     cursor.executemany(
                         INSERT_EVENT_SQL,
                         rows,
                     )
 
+                    cursor.execute(
+                        "SELECT id, name, description, "
+                        "event_date, capacity, "
+                        "available_quantity, price, "
+                        "created_at FROM public.events "
+                        "ORDER BY id"
+                    )
+
+                    require(
+                        cursor.fetchall()
+                        == sorted(rows, key=lambda row: row[0]),
+                        "SQL seed validation failed",
+                    )
+
+        env.check_identity()
         env.check_redis()
 
         asyncio.run(
@@ -154,12 +201,15 @@ def can_skip_broker_drain(stack, previous_identity):
     return False
 
 
-def prepare_environment(stack, *, seeded):
+def prepare_environment(
+    stack,
+    *,
+    seeded,
+    allow_fast_path=False,
+):
     """Reset and optionally seed in a single stopped interval."""
 
     started = time.monotonic()
-
-    require_isolated_target(stack)
 
     previous_identity = getattr(
         stack,
@@ -169,6 +219,8 @@ def prepare_environment(stack, *, seeded):
 
     # Each successful audit authorizes at most one preparation.
     stack.quiescent_identity = None
+
+    require_isolated_target(stack)
 
     env = stack.env
     broker = stack.broker
@@ -191,6 +243,9 @@ def prepare_environment(stack, *, seeded):
 
             env.stop()
 
+            env.preflight(broker)
+            env.require_stopped()
+
             print(
                 f"[C10 timing] stop: "
                 f"{time.monotonic() - phase:.2f}s",
@@ -199,7 +254,9 @@ def prepare_environment(stack, *, seeded):
 
             phase = time.monotonic()
 
-            if can_skip_broker_drain(stack, previous_identity):
+            if allow_fast_path and can_skip_broker_drain(
+                stack, previous_identity
+            ):
                 print(
                     "[C10 preparation] fast path: broker quiescent",
                     flush=True,
@@ -258,11 +315,16 @@ def prepare_environment(stack, *, seeded):
 
             phase = time.monotonic()
 
+            env.preflight(broker)
+            env.require_stopped()
+
             rows = seed_stopped_environment(
                 env,
                 manifest,
             )
 
+            env.preflight(broker)
+            env.require_stopped()
             env.check_redis()
 
             snapshot = broker.snapshot()

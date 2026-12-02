@@ -29,6 +29,9 @@ class CStack:
         self.command = self.target.compose
         self.created = False
         self.env = None
+        self.quiescent_identity = None
+        self.fault_active = False
+        self.fault_recovery_failed = False
         self.monkeypatch = monkeypatch
         monkeypatch.setenv("TCC_OPS_C_PROJECT", self.project)
         monkeypatch.setenv("TCC_OPS_C_ACCEPTANCE", "0")
@@ -84,6 +87,7 @@ class CStack:
         self.refresh()
 
     def refresh(self):
+        self.quiescent_identity = None
         self.env = Environment(self.target)
         self.broker = Broker(self.env)
         self.env.preflight(self.broker)
@@ -110,15 +114,37 @@ class CStack:
         return self.env.database(role)
 
     def configure_profile(self, profile):
+        if getattr(self, "fault_active", False):
+            raise RuntimeError(
+                "Cannot modify environment during an active fault"
+            )
+
+        if getattr(self, "fault_recovery_failed", False):
+            raise RuntimeError(
+                "Cannot reuse environment after failed recovery"
+            )
+
         if profile == self.profile:
             return
+
+        self.quiescent_identity = None
         self.env.check_identity()
         self.set_profile_env(profile)
         self.run("up", "-d", "--no-build", "--no-deps", "--force-recreate", "--wait", *APPLICATIONS)
         self.profile = profile.copy()
         self.refresh()
 
-    def prepare(self, *, seeded=False):
+    def prepare(self, *, seeded=False, allow_fast_path=False):
+        if getattr(self, "fault_active", False):
+            raise RuntimeError(
+                "Cannot prepare during an active fault"
+            )
+
+        if getattr(self, "fault_recovery_failed", False):
+            raise RuntimeError(
+                "Cannot reuse environment after failed recovery"
+            )
+
         from tests.scenario_c_preparation import (
             prepare_environment,
         )
@@ -126,9 +152,21 @@ class CStack:
         return prepare_environment(
             self,
             seeded=seeded,
+            allow_fast_path=allow_fast_path,
         )
 
     def reset(self):
+        if getattr(self, "fault_active", False):
+            raise RuntimeError(
+                "Cannot modify environment during an active fault"
+            )
+
+        if getattr(self, "fault_recovery_failed", False):
+            raise RuntimeError(
+                "Cannot reuse environment after failed recovery"
+            )
+
+        self.quiescent_identity = None
         started = time.monotonic()
 
         self.env.check_identity()
@@ -157,9 +195,20 @@ class CStack:
 
     @contextmanager
     def worker_paused(self, role):
+        if getattr(self, "fault_active", False):
+            raise RuntimeError(
+                "Cannot modify environment during an active fault"
+            )
+
+        if getattr(self, "fault_recovery_failed", False):
+            raise RuntimeError(
+                "Cannot reuse environment after failed recovery"
+            )
+
         if role not in ROLES:
             raise ValueError(role)
         service = role + "-worker"
+        self.quiescent_identity = None
         self.env.check_identity()
         cid = self.env.containers[service]["Id"]
         self.docker("stop", "--time", "30", cid)

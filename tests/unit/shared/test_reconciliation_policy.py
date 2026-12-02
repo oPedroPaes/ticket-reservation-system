@@ -554,3 +554,373 @@ def test_recovery_signature_changes_with_redis(changes):
         plan(second),
         capacity=100,
     )
+
+
+@pytest.mark.parametrize(
+    "first_redis,first_sql,second_redis,second_sql",
+    [
+        ("96", 100, "91", 95),
+        ("91", 95, "96", 100),
+        ("100", 96, "95", 91),
+        ("95", 91, "100", 96),
+    ],
+)
+def test_observation_signature_equivalent_drift(
+    first_redis,
+    first_sql,
+    second_redis,
+    second_sql,
+):
+    from shared.redis.reconciliation_policy import (
+        observation_signature,
+        recovery_signature,
+    )
+
+    first = snapshot(
+        available=first_redis,
+        revision="12",
+    )
+
+    second = replace(
+        first,
+        available=second_redis,
+        revision="964",
+        fingerprint="d" * 40,
+        timestamp_ms=NOW + 10000,
+    )
+
+    first_plan = plan(
+        first,
+        postgres=first_sql,
+    )
+
+    second_plan = plan(
+        second,
+        postgres=second_sql,
+    )
+
+    assert first_plan.drift == second_plan.drift
+
+    assert observation_signature(
+        first,
+        first_plan,
+        capacity=100,
+    ) == observation_signature(
+        second,
+        second_plan,
+        capacity=100,
+    )
+
+    # Equivalent drift does not imply identical
+    # evidence for the final publication.
+    assert recovery_signature(
+        first,
+        first_plan,
+        capacity=100,
+    ) != recovery_signature(
+        second,
+        second_plan,
+        capacity=100,
+    )
+
+
+@pytest.mark.parametrize(
+    "redis,postgres",
+    [
+        ("95", 100),  # Different magnitude.
+        ("96", 96),   # Drift disappeared.
+        ("100", 96),  # Opposite direction.
+    ],
+)
+def test_observation_signature_changes_with_drift(
+    redis,
+    postgres,
+):
+    from shared.redis.reconciliation_policy import (
+        observation_signature,
+    )
+
+    first = snapshot(available="96")
+
+    second = replace(
+        first,
+        available=redis,
+    )
+
+    assert observation_signature(
+        first,
+        plan(first),
+        capacity=100,
+    ) != observation_signature(
+        second,
+        plan(second, postgres=postgres),
+        capacity=100,
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"generation": str(uuid4())},
+        {"event_id": uuid4()},
+        {
+            "run_id": "f" * 40,
+            "stored_run_id": "f" * 40,
+        },
+        {"dirty": "1"},
+        {"metadata_exists": False},
+        {"revision": None},
+    ],
+)
+def test_observation_signature_identity_changes(changes):
+    from shared.redis.reconciliation_policy import (
+        observation_signature,
+    )
+
+    first = snapshot(available="96")
+    second = replace(first, **changes)
+
+    assert observation_signature(
+        first,
+        plan(first),
+        capacity=100,
+    ) != observation_signature(
+        second,
+        plan(second),
+        capacity=100,
+    )
+
+
+def test_observation_signature_capacity_changes():
+    from shared.redis.reconciliation_policy import (
+        observation_signature,
+    )
+
+    state = snapshot(available="96")
+
+    result = plan(state)
+
+    assert observation_signature(
+        state,
+        result,
+        capacity=100,
+    ) != observation_signature(
+        state,
+        result,
+        capacity=101,
+    )
+
+
+@pytest.mark.parametrize(
+    "state,postgres,evidence",
+    [
+        (
+            snapshot(available=None),
+            100,
+            {},
+        ),
+        (
+            snapshot(available="96", dirty="1"),
+            100,
+            {},
+        ),
+        (
+            snapshot(
+                available="96",
+                holds=(hold(age_ms=1000),),
+            ),
+            100,
+            {RESERVATION_ID: None},
+        ),
+        (
+            snapshot(
+                available="96",
+                holds=(hold(),),
+            ),
+            100,
+            {RESERVATION_ID: None},
+        ),
+        (
+            snapshot(
+                available="96",
+                holds=(hold(),),
+            ),
+            96,
+            {RESERVATION_ID: persisted()},
+        ),
+        (
+            snapshot(
+                available="96",
+                holds=(hold(),),
+            ),
+            100,
+            {},
+        ),
+        (
+            snapshot(available="100"),
+            100,
+            {},
+        ),
+    ],
+)
+def test_observation_signature_complex_plans_remain_strict(
+    state,
+    postgres,
+    evidence,
+):
+    from shared.redis.reconciliation_policy import (
+        observation_signature,
+        recovery_signature,
+    )
+
+    result = plan(
+        state,
+        postgres=postgres,
+        evidence=evidence,
+    )
+
+    assert observation_signature(
+        state,
+        result,
+        capacity=100,
+    ) == recovery_signature(
+        state,
+        result,
+        capacity=100,
+    )
+
+    changed = replace(
+        state,
+        revision="123",
+    )
+
+    changed_plan = plan(
+        changed,
+        postgres=postgres,
+        evidence=evidence,
+    )
+
+    assert observation_signature(
+        state,
+        result,
+        capacity=100,
+    ) != observation_signature(
+        changed,
+        changed_plan,
+        capacity=100,
+    )
+
+
+@pytest.mark.asyncio
+async def test_writer_observation_preserves_current_fingerprint():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from shared.redis.reconciliation_policy import (
+        observation_signature,
+    )
+
+    from shared.redis.reconciliation_writer import (
+        RedisStockWriter,
+    )
+
+    from shared.redis.results import (
+        ReconcileStockResult,
+    )
+
+    first = snapshot(
+        available="96",
+        revision="12",
+    )
+
+    second = replace(
+        first,
+        available="91",
+        revision="964",
+        fingerprint="d" * 40,
+    )
+
+    first_plan = plan(first, postgres=100)
+    second_plan = plan(second, postgres=95)
+
+    lease = SimpleNamespace(
+        event_id=EVENT_ID,
+        run_id=RUN_ID,
+        token=uuid4(),
+        rebuilding=False,
+    )
+
+    cycle = SimpleNamespace(
+        run_id=RUN_ID,
+        token=uuid4(),
+        sequence=1,
+    )
+
+    writer = object.__new__(RedisStockWriter)
+
+    writer._execute = AsyncMock(
+        side_effect=[
+            (ReconcileStockResult.OBSERVED, 1),
+            (ReconcileStockResult.CONFIRMED, 2),
+            (ReconcileStockResult.PUBLISHED, None),
+        ],
+    )
+
+    await writer.observe(
+        lease,
+        first,
+        first_plan,
+        cycle=cycle,
+        capacity=100,
+        required_cycles=2,
+    )
+
+    cycle.sequence = 2
+    cycle.token = uuid4()
+
+    await writer.observe(
+        lease,
+        second,
+        second_plan,
+        cycle=cycle,
+        capacity=100,
+        required_cycles=2,
+    )
+
+    await writer.publish(
+        lease,
+        second,
+        second_plan,
+        cycle=cycle,
+        capacity=100,
+        required_cycles=2,
+    )
+
+    calls = writer._execute.await_args_list
+
+    first_args = calls[0].kwargs["args"]
+    second_args = calls[1].kwargs["args"]
+    publish_args = calls[2].kwargs["args"]
+
+    signature = observation_signature(
+        second,
+        second_plan,
+        capacity=100,
+    )
+
+    assert first_args[-1] == signature
+    assert second_args[-1] == signature
+    assert publish_args[-1] == signature
+
+    # CAS protection must use the precise current
+    # Redis state, not the semantic signature.
+    assert first_args[6] == first.fingerprint
+    assert second_args[6] == second.fingerprint
+    assert publish_args[6] == second.fingerprint
+
+    assert publish_args[9] == 95
+    assert publish_args[10] == 100
+
+    assert first_args[4] == 1
+    assert second_args[4] == 2
+    assert publish_args[4] == 2
