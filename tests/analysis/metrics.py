@@ -50,7 +50,15 @@ def compute_run_metrics(purchases: Sequence[Mapping], requests: Sequence[Mapping
 
     confirmed_in_window = sum(1 for r in purchases if r["attempt_kind"] == "original"
                               and r["outcome_class"] == cl.CONFIRMED and completed_in_window(r))
-    post_responses = sum(1 for r in cohort if r["http_status"] is not None)
+    # Contabiliza respostas HTTP recebidas na janela, de qualquer coorte.
+    # Erros de transporte sem resposta não entram neste numerador.
+    post_responses = sum(
+        1 for q in requests
+        if q["name"] == "purchase" and q["method"] == "POST"
+        and q["http_status"] is not None
+        and q["latency_ms"] is not None
+        and w0 <= q["start_offset_ms"] + q["latency_ms"] < w1
+    )
 
     poll_res = [q for q in requests if q["name"] == "poll_reservation" and w0 <= q["start_offset_ms"] < w1]
     poll_tix = [q for q in requests if q["name"] == "poll_tickets" and w0 <= q["start_offset_ms"] < w1]

@@ -92,8 +92,11 @@ class ContractParams:
             )
         except ValueError as exc:
             raise ConfigError(f"parametro contratual invalido: {exc}") from exc
-        if params.client_timeout_s <= 0 or params.poll_timeout_s <= 0:
-            raise ConfigError("timeouts devem ser positivos")
+        if any(
+            not math.isfinite(value) or value <= 0
+            for value in (params.client_timeout_s, params.poll_timeout_s)
+        ):
+            raise ConfigError("timeouts devem ser finitos e positivos")
         if params.poll_interval_ms <= 0:
             raise ConfigError("POLL_INTERVAL_MS deve ser positivo")
         if not 0.0 <= params.e2e_sample_rate <= 1.0:

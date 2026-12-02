@@ -35,6 +35,8 @@ class PeriodicSampler:
         utc = datetime.now(timezone.utc).isoformat()
         try:
             rows = list(self.fn())
+            if not rows:
+                raise ValueError("Coleta sem registros")
             error = None
         except Exception as exc:                  # coletor nao pode derrubar a rodada
             rows, error = [], f"{type(exc).__name__}: {exc}"

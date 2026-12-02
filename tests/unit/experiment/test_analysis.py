@@ -133,3 +133,52 @@ def test_end_to_end_summarize(tmp_path):
     assert (out / "summary_by_condition.csv").exists() and (out / "report.md").exists()
     with pytest.raises(Exception, match="ja existe"):          # nao sobrescreve resultados
         summarize_runs.main(["--results-dir", str(res), "--out-dir", str(out)])
+
+
+def test_post_response_throughput_uses_http_arrival_time():
+    def req(start, latency, status=201, name="purchase", method="POST"):
+        return {"name": name, "method": method, "start_offset_ms": start,
+                "latency_ms": latency, "http_status": status}
+
+    requests = [
+        req(1000, 1000),  # início exato da janela
+        req(1990, 20),    # aquecimento, resposta na medição
+        req(11000, 1000), # fim exato da janela: excluído
+        req(3000, 10, status=None),
+        req(3000, 10, name="poll_reservation", method="GET"),
+        req(1000, 999),   # resposta antes da janela
+    ]
+    m = metrics.compute_run_metrics([], requests, PLAN)
+    assert m["throughput"]["post_responses_per_s"] == pytest.approx(0.2)
+
+
+def test_duplicate_condition_is_excluded_without_losing_individual_metrics(tmp_path):
+    _make_run(tmp_path, "r1", "A", 1)
+    _make_run(tmp_path, "r2", "A", 1)
+    _make_run(tmp_path, "r3", "C", 1)
+    results, excluded, per_run = summarize_runs.collect(tmp_path)
+    assert set(results) == {("p1", 1, "C")}
+    assert set(per_run) == {"r1", "r2", "r3"}
+    assert {r["run"] for r in excluded} == {"r1", "r2"}
+
+
+@pytest.mark.parametrize("field,value", [
+    ("start_offset_ms", ""), ("start_offset_ms", "nan"),
+    ("latency_ms", "inf"), ("latency_ms", "-1"),
+    ("latency_ms", ""), ("http_status", "999"),
+])
+def test_invalid_request_evidence_is_excluded(tmp_path, field, value):
+    import csv
+    _make_run(tmp_path, "r1", "A", 1)
+    path = tmp_path / "r1" / "requests.csv"
+    with path.open(newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    rows[0][field] = value
+    with path.open("w", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=REQUEST_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+    results, excluded, per_run = summarize_runs.collect(tmp_path)
+    assert not results and not per_run
+    assert excluded[0]["run"] == "r1"
+    assert "evidência inválida" in excluded[0]["reason"]

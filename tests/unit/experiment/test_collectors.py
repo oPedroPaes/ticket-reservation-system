@@ -73,3 +73,12 @@ def test_sampler_survives_collector_errors(tmp_path):
     assert "RuntimeError: boom" in lines[2]
     with pytest.raises(FileExistsError):
         PeriodicSampler("x", fn, tmp_path / "x.csv", ("v",))
+
+
+def test_empty_collection_is_an_error(tmp_path):
+    path = tmp_path / "empty.csv"
+    s = PeriodicSampler("empty", lambda: [], path, ("v",))
+    s.sample_once()
+    s.stop()
+    assert s.samples == s.errors == 1
+    assert "Coleta sem registros" in path.read_text()

@@ -7,7 +7,6 @@ Rodadas invalidas/nao finalizadas NAO somem: sao listadas em excluded_runs.csv c
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import math
 import sys
@@ -15,7 +14,8 @@ from pathlib import Path
 
 from tests.experiment.manifest import write_json_atomic
 from tests.experiment.phases import PhasePlan
-from tests.experiment.records import read_purchases
+from tests.experiment.records import REQUEST_COLUMNS, read_purchases
+from tests.experiment.load_validation import read_rows
 
 from .compare import paired_differences, summarize_paired
 from .metrics import compute_run_metrics
@@ -31,14 +31,24 @@ def _plan_from_manifest(profile: dict) -> PhasePlan:
 
 def _read_requests(path: Path) -> list[dict]:
     out = []
-    with open(path, newline="", encoding="utf-8") as fh:
-        for r in csv.DictReader(fh):
-            out.append({**r, "start_offset_ms": float(r["start_offset_ms"]) if r["start_offset_ms"] else 0.0})
+    for r in read_rows(path, REQUEST_COLUMNS):
+        start = float(r["start_offset_ms"])
+        latency = float(r["latency_ms"]) if r["latency_ms"] else None
+        status = int(r["http_status"]) if r["http_status"] else None
+        if not math.isfinite(start) or start < 0:
+            raise ValueError("Offset HTTP inválido")
+        if latency is not None and (not math.isfinite(latency) or latency < 0):
+            raise ValueError("Latência HTTP inválida")
+        if status is not None and (not 100 <= status <= 599 or latency is None):
+            raise ValueError("Resposta HTTP sem status ou latência válidos")
+        out.append({**r, "start_offset_ms": start, "latency_ms": latency,
+                    "http_status": status})
     return out
 
 
 def collect(results_dir: Path, only_official: bool = False):
     results, excluded, per_run = {}, [], {}
+    candidates = {}
     for d in sorted(p for p in Path(results_dir).iterdir() if p.is_dir() and not p.name.startswith("_")):
         try:
             manifest = json.loads((d / "manifest.json").read_text())
@@ -55,14 +65,26 @@ def collect(results_dir: Path, only_official: bool = False):
         if not (d / "purchases.csv").exists() or not (d / "requests.csv").exists():
             excluded.append({"run": d.name, "reason": "CSV brutos ausentes"})
             continue
-        m = compute_run_metrics(read_purchases(d / "purchases.csv"), _read_requests(d / "requests.csv"),
-                                _plan_from_manifest(manifest["profile"]))
+        try:
+            key = (manifest["profile"]["name"], manifest["repetition"], manifest["scenario"])
+            m = compute_run_metrics(read_purchases(d / "purchases.csv"), _read_requests(d / "requests.csv"),
+                                    _plan_from_manifest(manifest["profile"]))
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            excluded.append({"run": d.name, "reason": f"evidência inválida: {exc}"})
+            continue
         m["integrity"] = {"final_verify_exit_code": (manifest.get("result") or {}).get("final_verify_exit_code"),
                           "stabilization": ((manifest.get("result") or {}).get("stabilization") or {}).get("state"),
                           "overbooking_seen": ((manifest.get("result") or {}).get("stabilization") or {}).get("overbooking_seen")}
-        key = (manifest["profile"]["name"], manifest["repetition"], manifest["scenario"])
-        results[key] = m
+        candidates.setdefault(key, []).append(d.name)
         per_run[d.name] = m
+    # Não escolher automaticamente entre execuções da mesma condição.
+    # Preserva métricas individuais, mas exclui a condição ambígua da comparação.
+    for key, names in candidates.items():
+        if len(names) == 1:
+            results[key] = per_run[names[0]]
+        else:
+            for name in names:
+                excluded.append({"run": name, "reason": "condição/repetição ambígua; seleção explícita necessária"})
     return results, excluded, per_run
 
 

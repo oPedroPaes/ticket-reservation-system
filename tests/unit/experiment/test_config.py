@@ -46,6 +46,8 @@ def test_contract_values(contract):
 @pytest.mark.parametrize("key,value", [
     ("LOAD_SEED", "x"), ("POLL_INTERVAL_MS", "0"), ("E2E_SAMPLE_RATE", "1.5"),
     ("CLIENT_TIMEOUT_S", "-1"), ("PAYMENT_SEED", ""),
+    ("CLIENT_TIMEOUT_S", "nan"), ("CLIENT_TIMEOUT_S", "inf"),
+    ("POLL_TIMEOUT_S", "nan"), ("POLL_TIMEOUT_S", "inf"),
 ])
 def test_contract_rejects_invalid(key, value):
     with pytest.raises(ConfigError):

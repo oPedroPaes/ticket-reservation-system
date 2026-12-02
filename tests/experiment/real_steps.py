@@ -154,7 +154,10 @@ class RealSteps:
         env.update({
             "SCENARIO": cfg.scenario, "PROFILE": cfg.profile.name, "REPETITION": str(cfg.repetition),
             "RUN_ID": self.run_id, "RUN_DIR": str(self.run_dir), "EVENTS_FILE": str(events_path),
-            "REPO_ROOT": str(self.root), "PYTHONPATH": os.pathsep.join(filter(None, [str(self.root), env.get("PYTHONPATH", "")])),
+            "COMMON_ENV": "common.env",
+            "TARGETS_FILE": "tests/config/targets.yaml",
+            "PROFILES_FILE": "tests/config/experiment_profiles.yaml",
+            "REPO_ROOT": str(self.root.resolve()), "PYTHONPATH": os.pathsep.join(filter(None, [str(self.root), env.get("PYTHONPATH", "")])),
         })
         stop_timeout = self.cfg.profile.drain_deadline_s + 30
         args = locust_command(self.locustfile, users=cfg.profile.users, spawn_rate=cfg.profile.ramp_per_s,

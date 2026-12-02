@@ -100,7 +100,9 @@ def test_c_requires_extra_readiness_and_three_health_urls(tmp_path):
     assert len(seen) == 3 and {u.split(":")[2][:4] for u in seen} == {"8002", "8003", "8004"}
 
 
-def test_run_load_reads_phase_clock_and_env(tmp_path):
+def test_run_load_reads_phase_clock_and_env(tmp_path, monkeypatch):
+    for name in ("COMMON_ENV", "TARGETS_FILE", "PROFILES_FILE"):
+        monkeypatch.setenv(name, "/tmp/config-incorreta")
     started = []
     holder = {}
     def launch(args, env, cwd):
@@ -113,6 +115,9 @@ def test_run_load_reads_phase_clock_and_env(tmp_path):
     out = s.run_load(rd / "events.json", started.append)
     assert started == [123.5] and out.t0_monotonic == 123.5 and out.exit_code == 0
     e = holder["env"]
+    assert e["COMMON_ENV"] == "common.env"
+    assert e["TARGETS_FILE"] == "tests/config/targets.yaml"
+    assert e["PROFILES_FILE"] == "tests/config/experiment_profiles.yaml"
     assert (e["SCENARIO"], e["PROFILE"], e["RUN_ID"]) == ("B", "perf_u50_high", "rid")
     assert holder["args"].count("--headless") == 1 and int(holder["args"][holder["args"].index("--stop-timeout") + 1]) >= 120
 
