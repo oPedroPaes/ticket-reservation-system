@@ -306,12 +306,7 @@ class TestEnvironment:
             raise
 
     def client(self):
-        client = ScenarioClient(self.scenario)
-
-        client.base_url = TEST_API
-        client.http.base_url = TEST_API
-
-        return client
+        return ScenarioClient(self.scenario, service_urls={"app": TEST_API})
 
     def configure_profile(self, profile):
         if self.profile == profile:
@@ -396,6 +391,16 @@ def test_stack(scenario):
             "Set RUN_FUNCTIONAL=1 to run database tests."
         )
 
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        pytest.fail("Parallel test execution is not supported.")
+
+    if scenario == "C":
+        from tests.scenario_c_stack import isolated_c
+        with pytest.MonkeyPatch.context() as patch:
+            with isolated_c(patch) as stack:
+                yield stack
+        return
+
     if scenario not in SCENARIO_DIRECTORIES:
         pytest.fail(
             f"Scenario {scenario} is not implemented."
@@ -434,7 +439,7 @@ def test_stack(scenario):
             stack.stop()
 
 
-def assert_final_invariants(scenario, profile):
+def assert_final_invariants(scenario, profile, evidence=None):
     deadline = (
         time.monotonic()
         + CONVERGENCE_TIMEOUT_SECONDS
@@ -447,6 +452,8 @@ def assert_final_invariants(scenario, profile):
             interval_seconds=profile["interval_seconds"],
         )
 
+        if evidence is not None:
+            evidence.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
         assert report["overbooking"] == 0
 
         if scenario == "A":
@@ -505,7 +512,7 @@ def assert_final_invariants(scenario, profile):
 
 @pytest.fixture
 def environment(request, scenario, test_stack, monkeypatch):
-    excluded = ["c_only", "broker"]
+    excluded = ["ab_only"] if scenario == "C" else ["c_only", "broker"]
 
     if scenario == "A":
         excluded.append("redis")
@@ -523,6 +530,109 @@ def environment(request, scenario, test_stack, monkeypatch):
     profile = (
         SHORT_PROFILE if short else NORMAL_PROFILE
     ).copy()
+
+    if scenario == "C":
+        from tests.scenario_c_preparation import (
+            allows_fast_preparation,
+        )
+
+        from tests.scenario_c_audit import (
+            validate_expected_queues,
+            wait_resilience_invariants,
+        )
+
+        resilience = (
+            request.node.get_closest_marker("resilience")
+            is not None
+        )
+
+        expected_marker = request.node.get_closest_marker(
+            "expected_error_queues"
+        )
+
+        expected_queues = {}
+
+        if expected_marker is not None:
+            if (
+                not resilience
+                or request.node.get_closest_marker("c_only") is None
+                or len(expected_marker.args) != 1
+                or expected_marker.kwargs
+            ):
+                pytest.fail(
+                    "Expected error queues require a C-only "
+                    "resilience test and one dictionary"
+                )
+
+            expected_queues = validate_expected_queues(
+                expected_marker.args[0]
+            )
+
+        allow_fast_path = allows_fast_preparation(
+            request.node.path,
+            resilience=resilience,
+        )
+
+        if not allow_fast_path:
+            test_stack.quiescent_identity = None
+
+        started = time.monotonic()
+        test_stack.configure_profile(profile)
+
+        print(
+            f"[C10 timing] profile: {time.monotonic() - started:.2f}s",
+            flush=True,
+        )
+
+        test_stack.prepared_events = test_stack.prepare(
+            seeded="seeded_events" in request.fixturenames,
+            allow_fast_path=allow_fast_path,
+        )
+
+        try:
+            yield profile
+
+            started = time.monotonic()
+
+            evidence = test_stack.evidence / (request.node.name.replace("/", "_") + ".json")
+            test_stack.quiescent_identity = None
+
+            test_stack.env.check_identity()
+
+            if resilience:
+                report = wait_resilience_invariants(
+                    profile,
+                    evidence,
+                    expected=expected_queues,
+                )
+            else:
+                report = wait_c_invariants(
+                    profile,
+                    evidence=evidence,
+                )
+
+            test_stack.env.check_identity()
+            test_stack.env.check_redis()
+
+            assert (
+                report["redis_diagnostics"]["run_id"]
+                == test_stack.env.redis_id
+            )
+
+            if allow_fast_path:
+                test_stack.quiescent_identity = dict(
+                    test_stack.env.identity
+                )
+
+            print(
+                f"[C10 timing] final audit: {time.monotonic() - started:.2f}s",
+                flush=True,
+            )
+        finally:
+            # The next test explicitly configures its own profile.
+            # The isolated stack is removed at session teardown.
+            pass
+        return
 
     def connect_database(target):
         if target != scenario:
@@ -595,10 +705,9 @@ def environment(request, scenario, test_stack, monkeypatch):
 
         yield profile
 
-        assert_final_invariants(
-            scenario,
-            profile,
-        )
+        evidence_root = Path(os.environ.get("C10_EVIDENCE", Path.home()/"tcc-evidencias/scenario-c/c10")) / scenario / test_stack.token
+        evidence_root.mkdir(parents=True, exist_ok=True)
+        assert_final_invariants(scenario, profile, evidence=evidence_root / (request.node.name.replace("/", "_") + ".json"))
 
     finally:
         if short:
@@ -619,8 +728,29 @@ def database(test_stack, environment):
 
 
 @pytest.fixture
-def seeded_events(scenario, environment, tmp_path):
+def seeded_events(
+    scenario,
+    environment,
+    tmp_path,
+    test_stack,
+):
     output = tmp_path / "events.json"
+
+    if scenario == "C":
+        manifest = test_stack.prepared_events
+
+        assert len(manifest) == 3
+
+        output.write_text(
+            json.dumps(manifest, indent=2),
+            encoding="utf-8",
+        )
+
+        return json.loads(
+            output.read_text(encoding="utf-8")
+        )
+
+    started = time.monotonic()
 
     seed_module.seed_data(
         scenario,
@@ -630,14 +760,53 @@ def seeded_events(scenario, environment, tmp_path):
         output=output,
     )
 
+    print(
+        f"[C10 timing] seed {scenario}: "
+        f"{time.monotonic() - started:.2f}s",
+        flush=True,
+    )
+
     return json.loads(
         output.read_text(encoding="utf-8")
     )
 
 
+def wait_c_invariants(profile, evidence=None):
+    deadline = time.monotonic() + 90
+    while True:
+        report = verifier.verify_invariants("C", grace_seconds=profile["grace_seconds"], interval_seconds=profile["interval_seconds"])
+        if evidence is not None:
+            evidence.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        diag = report.get("stabilization_diagnostics", {})
+        assert report.get("overbooking") in (0, None), report
+        if (diag.get("status") == "consistent" and diag.get("stable") is True
+                and report.get("overbooking") == report.get("drift") == report.get("expired_pending") == 0
+                and report.get("dlq_messages") == report.get("unroutable_messages") == 0
+                and report.get("redis_diagnostics", {}).get("drift_complete") is True
+                and report.get("messaging_diagnostics", {}).get("outbox_pending") == 0
+                and report.get("messaging_diagnostics", {}).get("active_messages") == 0
+                and isinstance(report.get("status_counts"), dict)
+                and report["status_counts"].get("PENDING_PAYMENT", 0) == 0
+                and not report.get("violations")):
+            return report
+        if diag.get("reason") == "OPERATIONAL_ERROR" or report.get("dlq_messages") or report.get("unroutable_messages"):
+            pytest.fail(json.dumps(report, indent=2, ensure_ascii=False))
+        # A temporary backlog/unstable snapshot is not a successful audit.
+        # Stable non-Redis violations other than the explicit backlog are defects.
+        hard = [v for v in report.get("violations", []) if not v["code"].startswith("REDIS_")
+                and v["code"] not in {"OUTBOX_PENDING", "BROKER_BACKLOG"}]
+        if diag.get("stable") and hard:
+            pytest.fail(json.dumps(report, indent=2, ensure_ascii=False))
+        if time.monotonic() >= deadline:
+            pytest.fail("C did not stabilize: " + json.dumps(report, indent=2, ensure_ascii=False))
+        time.sleep(0.5)
+
+
 @pytest.fixture
 def invariant_report(scenario, environment):
     def report():
+        if scenario == "C":
+            return wait_c_invariants(environment)
         return verifier.verify_invariants(
             scenario,
             grace_seconds=environment["grace_seconds"],

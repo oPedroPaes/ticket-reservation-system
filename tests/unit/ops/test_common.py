@@ -16,12 +16,12 @@ from ops.common import (
 
 
 def test_supported_scenarios():
-    assert SUPPORTED_SCENARIOS == ("A", "B")
+    assert SUPPORTED_SCENARIOS == ("A", "B", "C")
 
 
 @pytest.mark.parametrize(
     "scenario",
-    ["C", "D", "a", "b", "", "../"],
+    ["D", "a", "b", "", "../"],
 )
 def test_unsupported_scenarios(scenario):
     with pytest.raises(ValueError):

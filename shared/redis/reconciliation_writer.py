@@ -18,7 +18,7 @@ from shared.redis.keys import (
 from shared.redis.reconciliation_policy import (
     ReconciliationAction,
     ReconciliationPlan,
-    recovery_signature,
+    observation_signature,
 )
 from shared.redis.results import ReconcileStockResult
 from shared.redis.scripts import (
@@ -285,7 +285,7 @@ class RedisStockWriter:
                 ),
                 plan.action.value,
                 required_cycles,
-                recovery_signature(
+                observation_signature(
                     snapshot,
                     plan,
                     capacity=capacity,
@@ -349,7 +349,7 @@ class RedisStockWriter:
                 str(uuid4()),
                 len(selected),
                 *marker_args,
-                recovery_signature(
+                observation_signature(
                     snapshot,
                     plan,
                     capacity=capacity,

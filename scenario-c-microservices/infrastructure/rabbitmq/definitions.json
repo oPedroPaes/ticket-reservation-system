@@ -1,0 +1,510 @@
+{
+  "vhosts": [
+    {
+      "name": "scenario-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "domain.events",
+      "vhost": "scenario-c",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {
+        "alternate-exchange": "domain.events.unroutable"
+      }
+    },
+    {
+      "name": "domain.events.unroutable",
+      "vhost": "scenario-c",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "technical.retry",
+      "vhost": "scenario-c",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "technical.return",
+      "vhost": "scenario-c",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "technical.dlq",
+      "vhost": "scenario-c",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "unroutable.queue",
+      "vhost": "scenario-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "reservation.queue",
+      "vhost": "scenario-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "reservation.queue.dlq",
+      "vhost": "scenario-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "reservation.queue.retry.1s",
+      "vhost": "scenario-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-quorum-initial-group-size": 1,
+        "x-message-ttl": 1000,
+        "x-dead-letter-exchange": "technical.return",
+        "x-dead-letter-routing-key": "reservation.queue"
+      }
+    },
+    {
+      "name": "reservation.queue.retry.5s",
+      "vhost": "scenario-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-quorum-initial-group-size": 1,
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "technical.return",
+        "x-dead-letter-routing-key": "reservation.queue"
+      }
+    },
+    {
+      "name": "reservation.queue.retry.30s",
+      "vhost": "scenario-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-quorum-initial-group-size": 1,
+        "x-message-ttl": 30000,
+        "x-dead-letter-exchange": "technical.return",
+        "x-dead-letter-routing-key": "reservation.queue"
+      }
+    },
+    {
+      "name": "payment.queue",
+      "vhost": "scenario-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "payment.queue.dlq",
+      "vhost": "scenario-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "payment.queue.retry.1s",
+      "vhost": "scenario-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-quorum-initial-group-size": 1,
+        "x-message-ttl": 1000,
+        "x-dead-letter-exchange": "technical.return",
+        "x-dead-letter-routing-key": "payment.queue"
+      }
+    },
+    {
+      "name": "payment.queue.retry.5s",
+      "vhost": "scenario-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-quorum-initial-group-size": 1,
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "technical.return",
+        "x-dead-letter-routing-key": "payment.queue"
+      }
+    },
+    {
+      "name": "payment.queue.retry.30s",
+      "vhost": "scenario-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-quorum-initial-group-size": 1,
+        "x-message-ttl": 30000,
+        "x-dead-letter-exchange": "technical.return",
+        "x-dead-letter-routing-key": "payment.queue"
+      }
+    },
+    {
+      "name": "ticket.queue",
+      "vhost": "scenario-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "ticket.queue.dlq",
+      "vhost": "scenario-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "ticket.queue.retry.1s",
+      "vhost": "scenario-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-quorum-initial-group-size": 1,
+        "x-message-ttl": 1000,
+        "x-dead-letter-exchange": "technical.return",
+        "x-dead-letter-routing-key": "ticket.queue"
+      }
+    },
+    {
+      "name": "ticket.queue.retry.5s",
+      "vhost": "scenario-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-quorum-initial-group-size": 1,
+        "x-message-ttl": 5000,
+        "x-dead-letter-exchange": "technical.return",
+        "x-dead-letter-routing-key": "ticket.queue"
+      }
+    },
+    {
+      "name": "ticket.queue.retry.30s",
+      "vhost": "scenario-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-quorum-initial-group-size": 1,
+        "x-message-ttl": 30000,
+        "x-dead-letter-exchange": "technical.return",
+        "x-dead-letter-routing-key": "ticket.queue"
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "source": "domain.events.unroutable",
+      "vhost": "scenario-c",
+      "destination": "unroutable.queue",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "domain.events",
+      "vhost": "scenario-c",
+      "destination": "reservation.queue",
+      "destination_type": "queue",
+      "routing_key": "payment.approved",
+      "arguments": {}
+    },
+    {
+      "source": "domain.events",
+      "vhost": "scenario-c",
+      "destination": "reservation.queue",
+      "destination_type": "queue",
+      "routing_key": "payment.rejected",
+      "arguments": {}
+    },
+    {
+      "source": "technical.return",
+      "vhost": "scenario-c",
+      "destination": "reservation.queue",
+      "destination_type": "queue",
+      "routing_key": "reservation.queue",
+      "arguments": {}
+    },
+    {
+      "source": "technical.dlq",
+      "vhost": "scenario-c",
+      "destination": "reservation.queue.dlq",
+      "destination_type": "queue",
+      "routing_key": "reservation.queue.dlq",
+      "arguments": {}
+    },
+    {
+      "source": "technical.retry",
+      "vhost": "scenario-c",
+      "destination": "reservation.queue.retry.1s",
+      "destination_type": "queue",
+      "routing_key": "reservation.queue.retry.1s",
+      "arguments": {}
+    },
+    {
+      "source": "technical.retry",
+      "vhost": "scenario-c",
+      "destination": "reservation.queue.retry.5s",
+      "destination_type": "queue",
+      "routing_key": "reservation.queue.retry.5s",
+      "arguments": {}
+    },
+    {
+      "source": "technical.retry",
+      "vhost": "scenario-c",
+      "destination": "reservation.queue.retry.30s",
+      "destination_type": "queue",
+      "routing_key": "reservation.queue.retry.30s",
+      "arguments": {}
+    },
+    {
+      "source": "domain.events",
+      "vhost": "scenario-c",
+      "destination": "payment.queue",
+      "destination_type": "queue",
+      "routing_key": "reservation.created",
+      "arguments": {}
+    },
+    {
+      "source": "domain.events",
+      "vhost": "scenario-c",
+      "destination": "payment.queue",
+      "destination_type": "queue",
+      "routing_key": "reservation.cancelled",
+      "arguments": {}
+    },
+    {
+      "source": "technical.return",
+      "vhost": "scenario-c",
+      "destination": "payment.queue",
+      "destination_type": "queue",
+      "routing_key": "payment.queue",
+      "arguments": {}
+    },
+    {
+      "source": "technical.dlq",
+      "vhost": "scenario-c",
+      "destination": "payment.queue.dlq",
+      "destination_type": "queue",
+      "routing_key": "payment.queue.dlq",
+      "arguments": {}
+    },
+    {
+      "source": "technical.retry",
+      "vhost": "scenario-c",
+      "destination": "payment.queue.retry.1s",
+      "destination_type": "queue",
+      "routing_key": "payment.queue.retry.1s",
+      "arguments": {}
+    },
+    {
+      "source": "technical.retry",
+      "vhost": "scenario-c",
+      "destination": "payment.queue.retry.5s",
+      "destination_type": "queue",
+      "routing_key": "payment.queue.retry.5s",
+      "arguments": {}
+    },
+    {
+      "source": "technical.retry",
+      "vhost": "scenario-c",
+      "destination": "payment.queue.retry.30s",
+      "destination_type": "queue",
+      "routing_key": "payment.queue.retry.30s",
+      "arguments": {}
+    },
+    {
+      "source": "domain.events",
+      "vhost": "scenario-c",
+      "destination": "ticket.queue",
+      "destination_type": "queue",
+      "routing_key": "reservation.confirmed",
+      "arguments": {}
+    },
+    {
+      "source": "technical.return",
+      "vhost": "scenario-c",
+      "destination": "ticket.queue",
+      "destination_type": "queue",
+      "routing_key": "ticket.queue",
+      "arguments": {}
+    },
+    {
+      "source": "technical.dlq",
+      "vhost": "scenario-c",
+      "destination": "ticket.queue.dlq",
+      "destination_type": "queue",
+      "routing_key": "ticket.queue.dlq",
+      "arguments": {}
+    },
+    {
+      "source": "technical.retry",
+      "vhost": "scenario-c",
+      "destination": "ticket.queue.retry.1s",
+      "destination_type": "queue",
+      "routing_key": "ticket.queue.retry.1s",
+      "arguments": {}
+    },
+    {
+      "source": "technical.retry",
+      "vhost": "scenario-c",
+      "destination": "ticket.queue.retry.5s",
+      "destination_type": "queue",
+      "routing_key": "ticket.queue.retry.5s",
+      "arguments": {}
+    },
+    {
+      "source": "technical.retry",
+      "vhost": "scenario-c",
+      "destination": "ticket.queue.retry.30s",
+      "destination_type": "queue",
+      "routing_key": "ticket.queue.retry.30s",
+      "arguments": {}
+    }
+  ],
+  "policies": [
+    {
+      "name": "retry-at-least-once",
+      "vhost": "scenario-c",
+      "pattern": "^(reservation|payment|ticket)\\.queue\\.retry\\.(1|5|30)s$",
+      "apply-to": "quorum_queues",
+      "definition": {
+        "dead-letter-strategy": "at-least-once",
+        "overflow": "reject-publish"
+      },
+      "priority": 10
+    }
+  ],
+  "users": [
+    {
+      "name": "rabbitmq_admin",
+      "password_hash": "1/Setd0vMAr6AGWccklov9JMmlyTcfVvctnZ3WeUu2W4RHzM",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": [
+        "administrator"
+      ]
+    },
+    {
+      "name": "reservation_user",
+      "password_hash": "orWwfnGZBrroPpWi2W8VW8KK8FTE3HNWx1D1HrWCxUSYJRH9",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    },
+    {
+      "name": "payment_user",
+      "password_hash": "Bo/v9FhuZtpVlipGQrMc9QQJN6ryUigd273i8BLij4zC5koq",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    },
+    {
+      "name": "ticket_user",
+      "password_hash": "M6eGZe99jobHemiBNC0A5WD3kqg7rhS1XounLMCE6Uh7C7mg",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    },
+    {
+      "name": "ops_user",
+      "password_hash": "sLGHN/CY+hL1gAP5OoruIARjyfRB3UAHiqat/8+RjVFNVXMe",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": [
+        "management"
+      ]
+    }
+  ],
+  "permissions": [
+    {
+      "user": "rabbitmq_admin",
+      "vhost": "scenario-c",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "ops_user",
+      "vhost": "scenario-c",
+      "configure": "^$",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "reservation_user",
+      "vhost": "scenario-c",
+      "configure": "^$",
+      "write": "^(domain\\.events|technical\\.retry|technical\\.dlq)$",
+      "read": "^reservation\\.queue$"
+    },
+    {
+      "user": "payment_user",
+      "vhost": "scenario-c",
+      "configure": "^$",
+      "write": "^(domain\\.events|technical\\.retry|technical\\.dlq)$",
+      "read": "^payment\\.queue$"
+    },
+    {
+      "user": "ticket_user",
+      "vhost": "scenario-c",
+      "configure": "^$",
+      "write": "^(technical\\.retry|technical\\.dlq)$",
+      "read": "^ticket\\.queue$"
+    }
+  ],
+  "topic_permissions": [
+    {
+      "user": "reservation_user",
+      "vhost": "scenario-c",
+      "exchange": "domain.events",
+      "write": "^reservation\\.(created|confirmed|cancelled)$",
+      "read": "^$"
+    },
+    {
+      "user": "payment_user",
+      "vhost": "scenario-c",
+      "exchange": "domain.events",
+      "write": "^payment\\.(approved|rejected)$",
+      "read": "^$"
+    }
+  ]
+}

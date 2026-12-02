@@ -501,6 +501,8 @@ async def inspect_event(
     cursor,
     event,
     expected_run_id,
+    *,
+    include_identity=False,
 ):
     event_id = UUID(event["event_id"])
 
@@ -605,12 +607,17 @@ async def inspect_event(
 
         return result
 
-    return evaluate_observation(
+    result = evaluate_observation(
         second,
         capacity=stock["capacity"],
         postgres_available=stock["available_quantity"],
         evidence=evidence,
     )
+    if include_identity:
+        result["observation_fingerprint"] = second.snapshot.fingerprint
+        result["generation"] = second.snapshot.generation
+        result["revision"] = second.snapshot.revision
+    return result
 
 
 def event_keys(event_id):
@@ -740,7 +747,9 @@ def aggregate_results(
     }
 
 
-async def collect_redis_diagnostics(events):
+async def collect_redis_diagnostics(events, *, scenario="B"):
+    if scenario not in ("B", "C"):
+        raise ValueError("Redis diagnostics require B or C")
     results = []
     operational_errors = []
     unknown_keys = set()
@@ -758,7 +767,7 @@ async def collect_redis_diagnostics(events):
         )
 
     try:
-        async with connect_redis("B") as client:
+        async with connect_redis(scenario) as client:
             if await client.ping() is not True:
                 raise DiagnosticError(
                     "Unexpected Redis PING response."
@@ -768,7 +777,10 @@ async def collect_redis_diagnostics(events):
                 await client.info("server")
             )
 
-            with connect_database("B") as connection:
+            with (
+                connect_database("C", database="reservation")
+                if scenario == "C" else connect_database("B")
+            ) as connection:
                 for event in events:
                     with connection.transaction():
                         with connection.cursor(
@@ -792,6 +804,7 @@ async def collect_redis_diagnostics(events):
                                 cursor,
                                 event,
                                 run_id,
+                                **({"include_identity": True} if scenario == "C" else {}),
                             )
 
                     results.append(result)

@@ -504,3 +504,65 @@ def recovery_signature(
     return sha256(
         canonical.encode("utf-8")
     ).hexdigest()
+
+
+def observation_signature(
+    snapshot: StockSnapshot,
+    plan: ReconciliationPlan,
+    *,
+    capacity: int,
+) -> str:
+    """Identify equivalent divergence across consecutive cycles.
+
+    Healthy stock without holds may change its absolute
+    availability and revision during legitimate traffic.
+
+    Preserve confirmation only when the signed divergence,
+    event identity, generation and capacity remain equivalent.
+
+    All other recovery plans retain exact evidence matching.
+    Publication still requires strict plan revalidation and
+    the current Redis fingerprint.
+    """
+    simple_drift = (
+        plan.action in (
+            ReconciliationAction.INCREASE,
+            ReconciliationAction.DECREASE,
+        )
+        and _healthy_metadata(snapshot)
+        and not snapshot.holds
+        and not plan.holds
+        and plan.live_quantity == 0
+        and plan.expected_available == plan.postgres_available
+        and plan.drift is not None
+        and plan.drift != 0
+    )
+
+    if not simple_drift:
+        return recovery_signature(
+            snapshot,
+            plan,
+            capacity=capacity,
+        )
+
+    payload = {
+        "schema": "simple-drift-v1",
+        "event_id": str(snapshot.event_id),
+        "run_id": snapshot.run_id,
+        "stored_run_id": snapshot.stored_run_id,
+        "generation": snapshot.generation,
+        "capacity": capacity,
+        "action": plan.action.value,
+        "drift": plan.drift,
+    }
+
+    canonical = dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+
+    return sha256(
+        canonical.encode("utf-8")
+    ).hexdigest()

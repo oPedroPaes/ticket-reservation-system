@@ -1,10 +1,9 @@
 # Centraliza as requisições HTTP dos testes.
 
 from pathlib import Path
-from urllib.parse import quote
 
 import httpx
-import yaml
+from tests.client.routing import load_router
 
 
 TARGETS_FILE = (
@@ -19,28 +18,28 @@ class ScenarioClient:
         self,
         scenario: str = "A",
         timeout: float = 10.0,
+        *,
+        service_urls: dict[str, str] | None = None,
+        transport: httpx.BaseTransport | None = None,
     ):
-        targets = yaml.safe_load(
-            TARGETS_FILE.read_text(encoding="utf-8")
-        )
-
-        if scenario not in targets:
-            raise ValueError(
-                f"Unsupported scenario: {scenario}"
-            )
-
-        target = targets[scenario]
-
+        self.router = load_router(TARGETS_FILE, scenario)
+        if service_urls is not None:
+            self.router = self.router.with_service_urls(service_urls)
         self.scenario = scenario
-        self.base_url = target["base_url"]
-        self.routes = target["routes"]
+        self.base_url = self.router.route("purchases").base_url
+        self.routes = {name: self.router.route(name).path for name in (
+            "health", "events", "event", "purchases", "reservation", "cancel_reservation",
+            "reservation_payment", "payment", "tickets", "ticket", "payment_fault",
+            *(("reservations", "payments") if scenario in ("A", "B") else ()),
+        )}
         self.timeout = timeout
+        self.http = httpx.Client(timeout=timeout, trust_env=False, transport=transport)
 
-        self.http = httpx.Client(
-            base_url=self.base_url,
-            timeout=timeout,
-            trust_env=False,
-        )
+    def url(self, route, **path_params):
+        return self.router.url(route, **path_params)
+
+    def health_all(self):
+        return {service: self.http.get(url) for service, url in self.router.health_urls().items()}
 
     def __enter__(self):
         return self
@@ -59,18 +58,7 @@ class ScenarioClient:
         path_params: dict | None = None,
         **kwargs,
     ) -> httpx.Response:
-        params = {
-            key: quote(str(value), safe="")
-            for key, value in (path_params or {}).items()
-        }
-
-        path = self.routes[route].format(**params)
-
-        return self.http.request(
-            method,
-            path,
-            **kwargs,
-        )
+        return self.http.request(method, self.url(route, **(path_params or {})), **kwargs)
 
     def health(self) -> httpx.Response:
         return self.request("GET", "health")

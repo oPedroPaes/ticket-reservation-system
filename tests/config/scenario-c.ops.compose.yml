@@ -1,0 +1,34 @@
+# Only for the isolated C9 administrative acceptance; do not use in measurements.
+x-test-expiration: &test-expiration
+  RESERVATION_TTL_SECONDS: "${TEST_RESERVATION_TTL:-60}"
+  EXPIRATION_GRACE_SECONDS: "${TEST_EXPIRATION_GRACE:-10}"
+  EXPIRER_INTERVAL_SECONDS: "${TEST_EXPIRER_INTERVAL:-5}"
+services:
+  reservation-worker:
+    environment: *test-expiration
+  payment-worker:
+    environment: *test-expiration
+  ticket-worker:
+    environment: *test-expiration
+  reservation-http:
+    environment: *test-expiration
+    ports: !override
+      - "127.0.0.1:28002:8000"
+  payment-http:
+    environment: *test-expiration
+    ports: !override
+      - "127.0.0.1:28003:8000"
+  ticket-http:
+    environment: *test-expiration
+    ports: !override
+      - "127.0.0.1:28004:8000"
+  postgres:
+    ports: !override
+      - "127.0.0.1:25435:5432"
+  redis:
+    ports: !override
+      - "127.0.0.1:26381:6379"
+  rabbitmq:
+    ports: !override
+      - "127.0.0.1:25673:5672"
+      - "127.0.0.1:25674:15672"

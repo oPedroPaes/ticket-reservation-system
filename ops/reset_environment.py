@@ -107,6 +107,14 @@ def reset_redis(compose: list[str]) -> None:
 
 
 def reset_environment(scenario: str) -> None:
+    if scenario == "C":
+        from ops.scenario_c.reset import reset_c
+        from ops.scenario_c.operational_lock import OperationalError
+        try:
+            reset_c()
+        except Exception as exc:
+            raise OperationalError(f"Scenario C reset failed: {exc}") from exc
+        return
     compose = compose_command(scenario)
 
     run_command([

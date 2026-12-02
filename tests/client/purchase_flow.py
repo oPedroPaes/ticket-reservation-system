@@ -223,6 +223,14 @@ def complete_purchase(
                 "must be terminal."
             )
 
+    if client.scenario == "C":
+        if response.status_code == 201:
+            raise ValueError("Unexpected synchronous response in C")
+        if response.status_code == 202 and reservation["status"] != "PENDING_PAYMENT":
+            raise ValueError("New asynchronous purchase must be pending")
+    if response.status_code == 200 and response.headers.get("Idempotent-Replayed") != "true":
+        raise ValueError("Missing replay header")
+
     reservation = wait_for_terminal(
         client,
         reservation,

@@ -8,11 +8,12 @@ import psycopg
 
 ROOT = Path(__file__).resolve().parents[1]
 
-SUPPORTED_SCENARIOS = ("A", "B")
+SUPPORTED_SCENARIOS = ("A", "B", "C")
 
 SCENARIO_DIRECTORIES = {
     "A": "scenario-a-monolith",
     "B": "scenario-b-redis",
+    "C": "scenario-c-microservices",
 }
 
 DATABASE_PORTS = {
@@ -35,11 +36,15 @@ def validate_scenario(scenario: str) -> None:
 def has_redis(scenario: str) -> bool:
     validate_scenario(scenario)
 
-    return scenario in REDIS_URLS
+    return scenario == "C" or scenario in REDIS_URLS
 
 
 def compose_command(scenario: str) -> list[str]:
     validate_scenario(scenario)
+
+    if scenario == "C":
+        from ops.scenario_c.config import target
+        return target().compose
 
     return [
         "docker",
@@ -81,8 +86,22 @@ def capture_command(command: list[str]) -> str:
 
 def connect_database(
     scenario: str,
+    *,
+    database: str | None = None,
 ) -> psycopg.Connection:
     validate_scenario(scenario)
+
+    if scenario == "C":
+        from ops.scenario_c.config import ROLES, target
+        if database not in ROLES:
+            raise ValueError("Scenario C requires an explicit database role")
+        return psycopg.connect(
+            host="127.0.0.1", port=target().ports["postgres"][5432],
+            dbname=f"{database}_db", user="ops_user", password="ops_local",
+            connect_timeout=5, options="-c lock_timeout=5000 -c statement_timeout=30000",
+        )
+    if database is not None:
+        raise ValueError("Database role is only supported for Scenario C")
 
     return psycopg.connect(
         host="127.0.0.1",
@@ -106,8 +125,14 @@ def connect_redis(scenario: str):
     from redis.asyncio.retry import Retry
     from redis.backoff import NoBackoff
 
+    if scenario == "C":
+        from ops.scenario_c.config import target
+        url = f"redis://127.0.0.1:{target().ports['redis'][6379]}/0"
+    else:
+        url = REDIS_URLS[scenario]
+
     return Redis.from_url(
-        REDIS_URLS[scenario],
+        url,
         max_connections=1,
         socket_connect_timeout=1,
         socket_timeout=2,
