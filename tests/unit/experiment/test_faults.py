@@ -155,7 +155,20 @@ def test_timeline_ordering_and_delta():
 
 # ---- estabilizacao --------------------------------------------------------
 def vr(code, **rep):
-    base = {"violations": [], "overbooking": 0, "drift": 0}
+    base = {
+        "violations": [],
+        "overbooking": 0,
+        "drift": 0,
+        "status_counts": {"PENDING_PAYMENT": 0},
+        "messaging_diagnostics": {
+            "outbox_pending": 0,
+            "active_messages": 0,
+            "retry_messages": 0,
+            "retry_dlx_pending": 0,
+            "ready": 0,
+            "unacked": 0,
+        },
+    }
     base.update(rep)
     return VerifyResult(code, base)
 

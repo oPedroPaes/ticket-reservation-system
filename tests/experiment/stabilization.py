@@ -102,6 +102,44 @@ def evaluate(result: VerifyResult, *, scenario: str,
 
             if value > 0:
                 return False, False, f"nonempty error queue: {key}"
+    status_counts = rep.get("status_counts")
+
+    if not isinstance(status_counts, Mapping):
+        return False, True, "Contagem de estados ausente ou inválida."
+
+    pending = status_counts.get("PENDING_PAYMENT")
+
+    if type(pending) is not int or pending < 0:
+        return False, True, "Contagem de reservas pendentes inválida."
+
+    if pending > 0:
+        return False, False, f"Reservas pendentes: {pending}"
+
+    if scenario == "C":
+        messaging = rep.get("messaging_diagnostics")
+
+        if not isinstance(messaging, Mapping):
+            return False, True, "Diagnóstico de mensageria ausente."
+
+        fields = (
+            "outbox_pending",
+            "active_messages",
+            "retry_messages",
+            "retry_dlx_pending",
+            "ready",
+            "unacked",
+        )
+
+        for key in fields:
+            value = messaging.get(key)
+
+            if type(value) is not int or value < 0:
+                return False, True, f"Diagnóstico inválido: {key}"
+
+        for key in fields:
+            if messaging[key] > 0:
+                return False, False, f"Trabalho pendente: {key}"
+
     if extra_check is not None:
         verdict = extra_check(rep)
         if verdict == "pending":

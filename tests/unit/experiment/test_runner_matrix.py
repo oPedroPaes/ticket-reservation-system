@@ -78,7 +78,12 @@ class FakeSteps:
         self.load_code = load_code
         self.expect_fault = False
         self.fault_done = Event()
-        self.verify_seq = verify_seq or [VerifyResult(0, {"violations": [], "overbooking": 0, "drift": 0})] * 20
+        self.verify_seq = verify_seq or [VerifyResult(0, {
+            "violations": [],
+            "overbooking": 0,
+            "drift": 0,
+            "status_counts": {"PENDING_PAYMENT": 0},
+        })] * 20
 
     def _step(self, name):
         self.log.append(name)
