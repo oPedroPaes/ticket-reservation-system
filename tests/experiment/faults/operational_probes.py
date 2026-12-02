@@ -146,8 +146,13 @@ class OperationalProbes:
                     f"Application not healthy: {service}",
                 )
 
-    def proof(self, records):
-        """Validate the complete running deployment."""
+    def proof(self, records, *, require_http=True):
+        """Valida a identidade e a infraestrutura do ambiente.
+
+        A saúde HTTP pode ser verificada separadamente durante
+        intervenções Redis, pois a saturação da aplicação não
+        deve impedir a observação da dependência.
+        """
 
         if self.spec.scenario == "C":
             expected = Target(self.spec.project, False)
@@ -193,7 +198,8 @@ class OperationalProbes:
                 ),
             }
 
-        self._http_ready()
+        if require_http:
+            self._http_ready()
 
         return result
 

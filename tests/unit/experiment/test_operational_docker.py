@@ -55,7 +55,7 @@ class Probes:
         self.error = None
         self.down = True
 
-    def proof(self, records):
+    def proof(self, records, *, require_http=True):
         if self.error is not None:
             raise self.error
 

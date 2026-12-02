@@ -26,6 +26,8 @@ class OperationalDocker:
         self._on_redis_ready = on_redis_ready
         self._on_restore_requested = on_restore_requested
         self.restore_requested_at = None
+        self.stop_requested_at = None
+        self.stop_completed_at = None
         self._clock = clock
         self.redis_ready_at = None
 
@@ -74,6 +76,14 @@ class OperationalDocker:
 
         return running
 
+    def _intervention_proof(self, service, records):
+        if service == "redis":
+            return self.probes.proof(
+                records, require_http=False
+            )
+
+        return self.probes.proof(records)
+
     def act(self, logical, action):
         service = self._service(logical)
 
@@ -90,7 +100,7 @@ class OperationalDocker:
 
             records = self.identity.verify()
 
-            proof = self.probes.proof(records)
+            proof = self._intervention_proof(service, records)
 
             # Revalidate after endpoint identity checks.
             records = self.identity.verify()
@@ -114,7 +124,12 @@ class OperationalDocker:
                     "--time", "30", cid,
                 )
 
-            return 0, self._execute(*args)
+            self.stop_requested_at = self._clock()
+
+            try:
+                return 0, self._execute(*args)
+            finally:
+                self.stop_completed_at = self._clock()
 
         require(
             self.active == service,
@@ -231,7 +246,7 @@ class OperationalDocker:
 
         # A transient probe failure must not be marked ready.
         try:
-            after = self.probes.proof(records)
+            after = self._intervention_proof(service, records)
 
         except Exception:
             return False
@@ -310,3 +325,10 @@ def run_container_fault(spec, timeline, docker, **timing):
     except BaseException:
         docker.failed = True
         raise
+    finally:
+        timeline.note(
+            f"stop_requested_monotonic={docker.stop_requested_at}"
+        )
+        timeline.note(
+            f"stop_completed_monotonic={docker.stop_completed_at}"
+        )
