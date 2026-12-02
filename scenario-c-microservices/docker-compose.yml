@@ -74,6 +74,8 @@ services:
       dockerfile: scenario-c-microservices/reservation-service/Dockerfile
 
     environment:
+      DB_POOL_SIZE: "15"
+      DB_MAX_OVERFLOW: "5"
       <<: *reservation-environment
       PROCESS_ROLE: http
 
