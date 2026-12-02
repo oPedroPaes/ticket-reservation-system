@@ -342,7 +342,7 @@ def locust_command(locustfile: Path, *, users: int, spawn_rate: float, run_time_
                    stop_timeout_s: float, csv_prefix: Path) -> list[str]:
     return [sys.executable, "-m", "locust", "-f", str(locustfile), "--headless",
             "--users", str(users), "--spawn-rate", str(spawn_rate), "--run-time", f"{int(run_time_s)}s",
-            "--stop-timeout", str(int(stop_timeout_s)), "--csv", str(csv_prefix), "--only-summary"]
+            "--stop-timeout", str(int(stop_timeout_s)), "--csv", str(csv_prefix), "--only-summary", "--exit-code-on-error", "0"]
 
 
 def run_subprocess(args: Sequence[str], *, timeout: float, env: Mapping[str, str] | None = None,

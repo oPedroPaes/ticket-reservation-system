@@ -96,6 +96,7 @@ def test_user_task_writes_records_and_fires_e2e(lf):
     user = mod.PurchaseUser.__new__(mod.PurchaseUser)
     user.client = FakeClient()
     user.on_start()
+    assert user.wait_time() == pytest.approx(0.1)
     for _ in range(3):
         user.purchase()
     mod.events.test_stop.ls[0](environment=None)

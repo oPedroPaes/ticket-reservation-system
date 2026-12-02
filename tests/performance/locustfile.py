@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 import gevent
-from locust import HttpUser, LoadTestShape, constant, events, task
+from locust import HttpUser, LoadTestShape, events, task
 
 from tests.experiment.config import ContractParams, build_config, load_profiles
 from tests.experiment.flow import FlowSettings, HttpResult, PurchaseFlow
@@ -67,6 +67,7 @@ def _on_start(environment, **_):
     write_json_atomic(d / "phase_clock.json", {"t0_monotonic": _state["t0"],
                                                "t0_wall": time.time(), "scenario": _state["cfg"].scenario})
     _state["env"] = environment
+    _state["normal_shape_end"] = False
 
 
 @events.test_stop.add_listener
@@ -74,6 +75,22 @@ def _on_stop(environment, **_):
     for key in ("purchases", "requests"):
         if key in _state:
             _state[key].close()
+
+    from tests.experiment.manifest import write_json_atomic
+
+    gate = _state["gate"]
+
+    write_json_atomic(
+        _state["run_dir"] / "load_completion.json",
+        {
+            "normal_shape_end": _state["normal_shape_end"],
+            "elapsed_s": gate.elapsed(),
+            "inflight": gate.inflight,
+            "admitted": dict(gate.admitted),
+            "purchase_rows": _state["purchases"].rows,
+            "request_rows": _state["requests"].rows,
+        },
+    )
 
 
 class _LocustTransport:
@@ -98,11 +115,11 @@ class _LocustTransport:
 
 class PurchaseUser(HttpUser):
     host = "http://localhost"          # URLs absolutas vem do Router
-    wait_time = constant(0)            # ajustado em on_start a partir do perfil
+    def wait_time(self) -> float:
+        return _state["cfg"].profile.wait_ms / 1000.0
 
     def on_start(self):
         s = _state
-        self.wait_time = constant(s["cfg"].profile.wait_ms / 1000.0)
         self.flow = PurchaseFlow(
             s["router"], _LocustTransport(self.client), s["settings"],
             on_request=s["requests"].write, clock=time.monotonic, sleep=gevent.sleep, t0=s["t0"])
@@ -160,5 +177,6 @@ class ExperimentShape(LoadTestShape):
             return plan.target_users(t), max(plan.ramp_per_s, 1)
         gate.close()
         if gate.inflight == 0 or t >= plan.total_s:
+            s["normal_shape_end"] = True
             return None
         return plan.users, max(plan.ramp_per_s, 1)

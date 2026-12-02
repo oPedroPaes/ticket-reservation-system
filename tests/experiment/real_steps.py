@@ -121,7 +121,34 @@ class RealSteps:
     def stop_collectors(self): self._cstop()
 
     # --- carga ---------------------------------------------------------------------
-    def run_load(self, events_path: Path, on_started: Callable[[float], None]) -> LoadOutcome:
+    def run_load(
+        self,
+        events_path: Path,
+        on_started: Callable[[float], None],
+    ) -> LoadOutcome:
+        from .load_validation import validate_load_evidence
+
+        outcome = self._run_load(events_path, on_started)
+
+        if outcome.exit_code != 0:
+            return outcome
+
+        try:
+            validate_load_evidence(
+                self.run_dir,
+                self.plan,
+                self.run_id,
+            )
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            return LoadOutcome(
+                outcome.t0_monotonic,
+                1,
+                f"Evidencia instrumental invalida: {exc}",
+            )
+
+        return outcome
+
+    def _run_load(self, events_path: Path, on_started: Callable[[float], None]) -> LoadOutcome:
         cfg = self.cfg
         env = dict(os.environ)
         env.update({

@@ -105,6 +105,8 @@ def test_run_load_reads_phase_clock_and_env(tmp_path):
     holder = {}
     def launch(args, env, cwd):
         holder.update(args=args, env=env)
+        from tests.unit.experiment.test_load_validation import write_valid_evidence
+        write_valid_evidence(holder["rd"])
         return FakeProc(holder["rd"])
     s, _, rd, _ = make(tmp_path, launch=launch)
     holder["rd"] = rd
