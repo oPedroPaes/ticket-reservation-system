@@ -33,13 +33,17 @@ class Identity:
 
         self.baseline = deepcopy(self.records)
 
-    def verify(self, *, fault_service=None):
+    def verify(self, *, fault_service=None, observe_broker_cascade=False):
         for name, row in self.records.items():
             if row["Id"] != self.baseline[name]["Id"]:
                 raise GuardError("Container replaced")
 
             if name != fault_service:
-                if not row["State"]["Running"]:
+                if row["State"]["StartedAt"] != self.baseline[name]["State"]["StartedAt"]:
+                    raise GuardError("Unexpected component restart")
+                if not row["State"]["Running"] and not (
+                    observe_broker_cascade and name.endswith("-worker")
+                ):
                     raise GuardError("Unexpected stopped component")
 
         return deepcopy(self.records)
@@ -379,3 +383,116 @@ def test_failed_authorization_does_not_mark_restoration():
     assert calls == []
     assert "restore_start" not in tl.marks
     assert "ready_effective" not in tl.marks
+
+
+def test_c_postgres_recovery_does_not_depend_on_global_http():
+    docker, identity, probes, _ = setup()
+    identity.spec.scenario = "C"
+    observed = []
+    original = probes.proof
+
+    def proof(records, *, require_http=True):
+        observed.append(require_http)
+        if require_http:
+            raise RuntimeError("HTTP saturated")
+        return original(records, require_http=False)
+
+    probes.proof = proof
+    docker.act("postgres", "stop")
+    assert docker.unavailable("postgres")
+    docker.act("postgres", "start")
+    assert docker.ready("postgres")
+    assert observed == [False, False]
+
+
+def test_readiness_failure_retains_diagnostic():
+    docker, _, probes, _ = setup()
+    docker.act("postgres", "stop")
+    docker.act("postgres", "start")
+    probes.error = RuntimeError("specific unavailable endpoint")
+    assert not docker.ready("postgres")
+    assert docker.last_readiness_error == "RuntimeError: specific unavailable endpoint"
+    assert docker.active == "postgres"
+
+
+def broker_setup():
+    docker, identity, probes, calls = setup()
+    identity.spec.scenario = "C"
+    for name in ("rabbitmq", "reservation-worker", "payment-worker", "ticket-worker"):
+        identity.spec.services.add(name)
+        identity.records[name] = {"Id": f"id-{name}", "State": {
+            "Running": True, "StartedAt": "original",
+        }}
+    identity.baseline = deepcopy(identity.records)
+    execute = docker._execute
+
+    def cascade(*args):
+        output = execute(*args)
+        if args[1] == "stop" and args[-1] == "id-rabbitmq":
+            identity.records["reservation-worker"]["State"].update(
+                Running=False, ExitCode=1, OOMKilled=False,
+                FinishedAt="2026-12-02T11:35:55Z",
+            )
+        return output
+
+    docker._execute = cascade
+    probes.broker_dependency_ready = lambda records: deepcopy(probes.identity)
+    return docker, identity, probes, calls
+
+
+def test_broker_cascade_preserved_without_worker_restart():
+    docker, identity, probes, calls = broker_setup()
+    clock = Clock()
+    timeline = FaultTimeline("broker_offline", 10, t0_monotonic=0, clock=clock)
+    run_container_fault(FaultSpec("broker_offline", 30, 10), timeline, docker,
+                        clock=clock, sleep=clock.sleep)
+    docker.verify_after_broker()
+    assert calls == [
+        ("docker", "stop", "--time", "30", "id-rabbitmq"),
+        ("docker", "start", "id-rabbitmq"),
+    ]
+    assert not identity.records["reservation-worker"]["State"]["Running"]
+    assert timeline.to_dict()["observed_unavailable_s"] == 10
+    assert "ready_effective" in timeline.marks
+    assert docker.cascade_observations["reservation-worker"]["exit_code"] == 1
+    assert any("Parada de worker observada" in note for note in timeline.notes)
+
+
+def test_broker_cascade_not_allowed_before_intervention():
+    docker, identity, _, calls = broker_setup()
+    identity.records["reservation-worker"]["State"]["Running"] = False
+    with pytest.raises(GuardError, match="stopped"):
+        docker.act("rabbitmq", "stop")
+    assert not calls
+
+
+def test_broker_cascade_does_not_allow_infrastructure_stop():
+    docker, identity, _, _ = broker_setup()
+    docker.act("rabbitmq", "stop")
+    identity.records["postgres"]["State"]["Running"] = False
+    with pytest.raises(GuardError, match="stopped"):
+        docker.unavailable("rabbitmq")
+
+
+def test_broker_cascade_does_not_allow_worker_restart():
+    docker, identity, _, _ = broker_setup()
+    docker.act("rabbitmq", "stop")
+    assert docker.unavailable("rabbitmq")
+    docker.act("rabbitmq", "start")
+    assert docker.ready("rabbitmq")
+    identity.records["reservation-worker"]["State"].update(
+        Running=True, StartedAt="restarted",
+    )
+    with pytest.raises(GuardError, match="restart"):
+        docker.verify_after_broker()
+
+
+def test_broker_cascade_late_worker_exit_recorded():
+    docker, identity, _, _ = broker_setup()
+    docker.act("rabbitmq", "stop")
+    assert docker.unavailable("rabbitmq")
+    docker.act("rabbitmq", "start")
+    assert docker.ready("rabbitmq")
+    identity.records["ticket-worker"]["State"]["Running"] = False
+    docker.verify_after_broker()
+    assert set(docker.cascade_observations) == {"reservation-worker", "ticket-worker"}

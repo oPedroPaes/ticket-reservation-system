@@ -190,7 +190,7 @@ def test_only_selected_component_may_stop():
         fault_service="app",
     )
 
-    with pytest.raises(GuardError, match="stopped"):
+    with pytest.raises(GuardError, match="stopped component: app"):
         validate_inventory(
             spec, records, volumes,
             baseline=baseline,
@@ -222,3 +222,38 @@ def test_missing_actual_port_rejected():
 
     with pytest.raises(GuardError, match="Actual port"):
         validate_inventory(spec, records, volumes)
+
+
+@pytest.mark.parametrize("service", ["reservation-worker", "payment-worker", "ticket-worker"])
+def test_broker_observation_allows_stopped_original_workers(service):
+    spec, records, volumes = fixture("C")
+    baseline = deepcopy(validate_inventory(spec, records, volumes))
+    worker = next(row for row in records if row["Id"] == f"id-{service}")
+    worker["State"]["Running"] = False
+    validate_inventory(spec, records, volumes, baseline=baseline,
+                       fault_service="rabbitmq", observe_broker_cascade=True)
+    with pytest.raises(GuardError, match="stopped"):
+        validate_inventory(spec, records, volumes, baseline=baseline,
+                           fault_service="rabbitmq")
+    worker["State"]["StartedAt"] = "changed"
+    with pytest.raises(GuardError, match="restart"):
+        validate_inventory(spec, records, volumes, baseline=baseline,
+                           fault_service="rabbitmq", observe_broker_cascade=True)
+
+
+@pytest.mark.parametrize("service", ["postgres", "redis", "reservation-http"])
+def test_broker_observation_rejects_other_stopped_components(service):
+    spec, records, volumes = fixture("C")
+    baseline = deepcopy(validate_inventory(spec, records, volumes))
+    next(row for row in records if row["Id"] == f"id-{service}")["State"]["Running"] = False
+    with pytest.raises(GuardError, match="stopped"):
+        validate_inventory(spec, records, volumes, baseline=baseline,
+                           fault_service="rabbitmq", observe_broker_cascade=True)
+
+
+def test_broker_observation_cannot_be_used_for_postgres_fault():
+    spec, records, volumes = fixture("C")
+    baseline = deepcopy(validate_inventory(spec, records, volumes))
+    with pytest.raises(GuardError, match="fora da intervenção"):
+        validate_inventory(spec, records, volumes, baseline=baseline,
+                           fault_service="postgres", observe_broker_cascade=True)

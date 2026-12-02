@@ -269,3 +269,20 @@ def test_fast_and_full_proof_agree(probes_c, monkeypatch):
 
     assert fast == full
     assert fast["revisions"]["reservation"] == (("rev1",),)
+
+
+def test_broker_dependency_ready_does_not_require_consumers(monkeypatch, probes_c):
+    _, probes, records, _, _ = probes_c
+    expected = {"revisions": {"reservation": (("rev1",),)}, "redis_id": "a" * 40}
+    calls = []
+    monkeypatch.setattr(probes, "proof", lambda records, *, require_http: (
+        calls.append(("proof", require_http)) or expected
+    ))
+    env = SimpleNamespace(containers=records, check_identity=lambda: calls.append("identity"))
+    monkeypatch.setattr(operational_probes, "Environment", lambda target: env)
+    monkeypatch.setattr(operational_probes, "Broker", lambda env: SimpleNamespace(
+        validate_topology=lambda: calls.append("topology"),
+        ready=lambda: pytest.fail("consumer readiness is not broker readiness"),
+    ))
+    assert probes.broker_dependency_ready(records) == expected
+    assert calls == [("proof", False), "topology", "identity"]

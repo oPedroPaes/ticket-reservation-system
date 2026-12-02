@@ -304,6 +304,8 @@ class OperationalRuntime:
 
     def finish_instruments(self):
         self.stop_collectors()
+        if self.docker is not None:
+            self.docker.verify_after_broker()
 
         self.collectors.validate_measurement_coverage(
             self.steps.plan, fault_profile=self.cfg.profile.fault is not None,

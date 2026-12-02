@@ -172,7 +172,7 @@ def test_confirmed_duplicate_preserves_identity(
 
     class Publisher:
         def __init__(self, channel, *, service_name):
-            assert service_name == "reservation"
+            assert service_name == "reservation-service"
 
         async def publish_event(self, selected):
             published.append(selected)
@@ -266,3 +266,38 @@ def test_negative_publication_confirmation_preserved(
 
     assert record["confirmed"] is False
     assert "not confirmed" in record["error"]
+
+
+def test_duplicate_uses_real_publisher_service_contract(tmp_path, monkeypatch):
+    from shared.messaging.publisher import ConfirmedPublisher
+    from shared.messaging.routing import PUBLISHER_ROUTES
+
+    event = SimpleNamespace(
+        message_id="original-message",
+        aggregate_id="original-reservation",
+        correlation_id="original-correlation",
+        event_type="ReservationCreated",
+    )
+    monkeypatch.setattr(commercial, "validate_duplicate_candidate", lambda row: event)
+    monkeypatch.setattr(commercial, "encode_event", lambda event: b"envelope")
+    published = []
+
+    async def publish(self, selected):
+        assert commercial.routing_key_for(selected) in PUBLISHER_ROUTES[self._service_name]
+        published.append(selected)
+
+    monkeypatch.setattr(ConfirmedPublisher, "publish_event", publish)
+
+    @asynccontextmanager
+    async def channel_factory():
+        yield object()
+
+    path = tmp_path / "duplicates.jsonl"
+    control = commercial.AmqpDuplicateControl(
+        lambda: None, lambda count: [{"service": "reservation"}],
+        channel_factory, path, expected_count=1,
+        publisher_factory=ConfirmedPublisher,
+    )
+    assert asyncio.run(control.publish_duplicates()) == 1
+    assert published == [event]
+    assert json.loads(path.read_text())["confirmed"] is True

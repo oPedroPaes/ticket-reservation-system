@@ -313,11 +313,6 @@ class AmqpDuplicateControl:
                 for service, event in validated:
                     await asyncio.to_thread(self.authorize_connected)
 
-                    publisher = self.publisher_factory(
-                        channel,
-                        service_name=service,
-                    )
-
                     record = {
                         "message_id": str(event.message_id),
                         "aggregate_id": str(event.aggregate_id),
@@ -334,6 +329,11 @@ class AmqpDuplicateControl:
                     }
 
                     try:
+                        # O papel SQL não é o nome do serviço de mensageria.
+                        publisher = self.publisher_factory(
+                            channel,
+                            service_name=f"{service}-service",
+                        )
                         await publisher.publish_event(event)
                         record["confirmed"] = True
 

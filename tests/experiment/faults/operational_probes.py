@@ -275,6 +275,19 @@ class OperationalProbes:
 
         return result
 
+    def broker_dependency_ready(self, records):
+        """Confirma a dependência restaurada sem exigir consumidores ativos."""
+        result = self.proof(records, require_http=False)
+        env = Environment(Target(self.spec.project, False))
+        require(
+            {name: row["Id"] for name, row in env.containers.items()}
+            == {name: row["Id"] for name, row in records.items()},
+            "Identidade operacional do RabbitMQ divergente",
+        )
+        Broker(env).validate_topology()
+        env.check_identity()
+        return result
+
     def unavailable(self, service, records):
         """Require stopped container and observable endpoint outage."""
 

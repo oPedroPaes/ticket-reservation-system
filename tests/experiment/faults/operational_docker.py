@@ -5,7 +5,7 @@ import time
 from copy import deepcopy
 
 from .guards import GuardError
-from .operational_identity import require
+from .operational_identity import CASCADE_WORKERS, require
 from .injectors import (
     InjectionContext,
     ContainerOutage,
@@ -37,6 +37,10 @@ class OperationalDocker:
         self.down_seen = False
         self.restore_sent = False
         self.failed = False
+        self.last_readiness_error = None
+        self.broker_cascade = False
+        self.cascade_observations = {}
+        self.timeline = None
 
     def _service(self, logical):
         service = logical.replace("_", "-")
@@ -49,9 +53,37 @@ class OperationalDocker:
         return service
 
     def _records(self):
-        return self.identity.verify(
-            fault_service=self.active,
+        if not self.broker_cascade:
+            return self.identity.verify(fault_service=self.active)
+
+        records = self.identity.verify(
+            fault_service=self.active, observe_broker_cascade=True,
         )
+        for worker in sorted(CASCADE_WORKERS):
+            state = records[worker]["State"]
+            if state["Running"]:
+                require(worker not in self.cascade_observations,
+                        f"Worker reiniciado sem autorização: {worker}")
+            elif worker not in self.cascade_observations:
+                observed = {
+                    "service": worker,
+                    "container_id": records[worker]["Id"],
+                    "observed_monotonic": self._clock(),
+                    "exit_code": state.get("ExitCode"),
+                    "oom_killed": state.get("OOMKilled"),
+                    "finished_at": state.get("FinishedAt"),
+                }
+                self.cascade_observations[worker] = observed
+                if self.timeline is not None:
+                    self.timeline.note(f"Parada de worker observada após solicitação de parada do broker: {observed}")
+        return records
+
+    def verify_after_broker(self):
+        """Revalida o inventário após a auditoria, sem reiniciar workers."""
+        if self.broker_cascade and not self.failed:
+            require(self.active is None, "Restauração RabbitMQ incompleta")
+            self._records()
+
 
     def is_running(self, logical):
         service = self._service(logical)
@@ -120,6 +152,9 @@ class OperationalDocker:
                 )
 
             self.stop_requested_at = self._clock()
+            self.broker_cascade = (
+                self.identity.spec.scenario == "C" and service == "rabbitmq"
+            )
 
             try:
                 return 0, self._execute(*args)
@@ -202,6 +237,7 @@ class OperationalDocker:
         health = state.get("Health")
 
         if health is not None and health["Status"] != "healthy":
+            self.last_readiness_error = f"{service}: health={health['Status']}"
             return False
 
         if self.down_seen:
@@ -224,7 +260,8 @@ class OperationalDocker:
         ):
             try:
                 run_id = self.probes.redis_identity(records)
-            except Exception:
+            except Exception as exc:
+                self.last_readiness_error = f"{type(exc).__name__}: {exc}"
                 return False
 
             require(
@@ -239,13 +276,23 @@ class OperationalDocker:
                 run_id,
             )
 
-        # A transient probe failure must not be marked ready.
+        # Em C, o fim da falha PostgreSQL mede a dependência novamente
+        # acessível, não a saúde simultânea dos HTTP e dos consumidores.
+        # A prova rápida exige preparação anterior, os três bancos,
+        # revisões esperadas, Redis e os mesmos contêineres.
+        dependency_ready = service == "redis" or (
+            self.identity.spec.scenario == "C" and service == "postgres"
+        )
         try:
-            after = self.probes.proof(
-                records, require_http=(service != "redis")
-            )
+            if service == "rabbitmq" and self.broker_cascade:
+                after = self.probes.broker_dependency_ready(records)
+            else:
+                after = self.probes.proof(
+                    records, require_http=not dependency_ready
+                )
 
-        except Exception:
+        except Exception as exc:
+            self.last_readiness_error = f"{type(exc).__name__}: {exc}"
             return False
 
         require(
@@ -318,6 +365,7 @@ def run_container_fault(spec, timeline, docker, **timing):
         lambda: docker.ready(injector.target)
     )
 
+    docker.timeline = timeline
     try:
         injector.run()
 
@@ -331,3 +379,20 @@ def run_container_fault(spec, timeline, docker, **timing):
         timeline.note(
             f"stop_completed_monotonic={docker.stop_completed_at}"
         )
+        if docker.last_readiness_error is not None:
+            timeline.note(
+                f"Última sonda de prontidão malsucedida: {docker.last_readiness_error}"
+            )
+        if spec.name == "postgres_restart" and docker.identity.spec.scenario == "C":
+            timeline.note(
+                "ready_effective: prontidão da dependência PostgreSQL "
+                "(três bancos e identidade preservada), não recuperação "
+                "global HTTP/mensageria."
+            )
+
+        if spec.name == "broker_offline":
+            timeline.note(
+                "ready_effective: prontidão do RabbitMQ e sua topologia, "
+                "não recuperação dos consumidores. Workers parados não são "
+                "reiniciados pelo instrumento; a auditoria global é obrigatória."
+            )

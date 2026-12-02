@@ -20,6 +20,9 @@ PROJECTS = {
     for scenario in ("A", "B", "C")
 }
 
+CASCADE_WORKERS = frozenset({"reservation-worker", "payment-worker", "ticket-worker"})
+
+
 DATA_DESTINATIONS = {
     "postgres": "/var/lib/postgresql/data",
     "redis": "/data",
@@ -104,7 +107,15 @@ def validate_inventory(
     *,
     baseline=None,
     fault_service=None,
+    observe_broker_cascade=False,
 ):
+    require(
+        not observe_broker_cascade or (
+            spec.scenario == "C" and baseline is not None
+            and fault_service in ("rabbitmq", None)
+        ),
+        "Observação de cascata fora da intervenção RabbitMQ",
+    )
     require(
         len(records) == len(spec.services),
         "Unexpected container count",
@@ -205,10 +216,13 @@ def validate_inventory(
             "Unexpected container state",
         )
 
-        if service != fault_service:
+        cascade_worker = observe_broker_cascade and service in CASCADE_WORKERS
+        if service != fault_service and not cascade_worker:
             require(
                 state["Running"] is True,
-                "Unexpected stopped component",
+                f"Unexpected stopped component: {service}; "
+                f"exit_code={state.get('ExitCode')}; "
+                f"oom_killed={state.get('OOMKilled')}",
             )
 
         if state["Running"]:
@@ -339,7 +353,7 @@ class OperationalIdentity:
                     "An isolated reservation test is active"
                 )
 
-    def inventory(self, *, fault_service=None):
+    def inventory(self, *, fault_service=None, observe_broker_cascade=False):
         self._check_local()
 
         if fault_service is not None:
@@ -384,6 +398,7 @@ class OperationalIdentity:
             volumes,
             baseline=self.baseline,
             fault_service=fault_service,
+            observe_broker_cascade=observe_broker_cascade,
         )
 
     def capture(self):
@@ -399,7 +414,7 @@ class OperationalIdentity:
 
         return deepcopy(current)
 
-    def verify(self, *, fault_service=None):
+    def verify(self, *, fault_service=None, observe_broker_cascade=False):
         require(
             self.baseline is not None,
             "Deployment identity not captured",
@@ -409,6 +424,7 @@ class OperationalIdentity:
 
         return self.inventory(
             fault_service=fault_service,
+            observe_broker_cascade=observe_broker_cascade,
         )
 
     def container_id(self, service, *, fault_service=None):
