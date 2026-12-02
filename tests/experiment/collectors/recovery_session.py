@@ -46,7 +46,17 @@ class RecoverySession:
 
         self.restore_requested_at = None
         self.ready_at = None
+        self.measurement_end_at = None
         self.run_id = None
+
+    def set_measurement_end(self, timestamp):
+        if self.measurement_end_at is not None:
+            raise RuntimeError("Fim da medição já registrado.")
+
+        if self.thread is not None or not math.isfinite(timestamp):
+            raise ValueError("Limite de observação inválido.")
+
+        self.measurement_end_at = timestamp
 
     def on_restore_requested(self, timestamp):
         if self.restore_requested_at is not None:
@@ -94,6 +104,11 @@ class RecoverySession:
                     interval_s=self.interval_s,
                     deadline_s=self.deadline_s,
                     clock=self.clock,
+                    **(
+                        {"measurement_end_at": self.measurement_end_at}
+                        if self.measurement_end_at is not None
+                        else {}
+                    ),
                 )
 
             except BaseException as exc:
@@ -139,6 +154,7 @@ class RecoverySession:
         payload = {
             "scenario": self.scenario,
             "clock": "monotonic_seconds",
+            "measurement_end_monotonic": self.measurement_end_at,
             "redis_run_id": self.run_id,
             "restore_requested_monotonic":
                 self.restore_requested_at,

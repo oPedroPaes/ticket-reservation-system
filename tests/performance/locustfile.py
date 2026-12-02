@@ -17,6 +17,7 @@ from pathlib import Path
 import gevent
 from locust import HttpUser, LoadTestShape, events, task
 
+from tests.experiment.collectors.generator import GeneratorSampler
 from tests.experiment.config import ContractParams, build_config, load_profiles
 from tests.experiment.flow import FlowSettings, HttpResult, PurchaseFlow
 from tests.experiment.phases import MEASURE, AdmissionGate, PhasePlan
@@ -68,11 +69,14 @@ def _on_start(environment, **_):
                                                "t0_wall": time.time(), "scenario": _state["cfg"].scenario})
     _state["env"] = environment
     _state["normal_shape_end"] = False
+    _state["generator_sampler"] = GeneratorSampler(
+        d / "generator_stats.csv", _state["t0"]
+    )
 
 
 @events.test_stop.add_listener
 def _on_stop(environment, **_):
-    for key in ("purchases", "requests"):
+    for key in ("purchases", "requests", "generator_sampler"):
         if key in _state:
             _state[key].close()
 
@@ -173,6 +177,7 @@ class ExperimentShape(LoadTestShape):
             return 0, 1
         plan, gate = s["plan"], s["gate"]
         t = self.get_run_time()
+        s["generator_sampler"].sample(s["env"].runner.user_count)
         if t < plan.measure_end_s:
             return plan.target_users(t), max(plan.ramp_per_s, 1)
         gate.close()

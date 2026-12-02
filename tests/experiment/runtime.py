@@ -124,7 +124,7 @@ class OperationalRuntime:
             extra_readiness=self.validate_ready,
             collectors_start=self.start_collectors,
             collectors_stop=self.finish_instruments,
-            collectors_on_load=self.collectors.on_load_started,
+            collectors_on_load=self.on_load_started,
             fault_runner=self.inject_fault,
         )
 
@@ -201,6 +201,14 @@ class OperationalRuntime:
         except BaseException:
             self.identity.baseline = previous
             raise
+
+    def on_load_started(self, timestamp):
+        self.collectors.on_load_started(timestamp)
+
+        if self.recovery is not None:
+            self.recovery.set_measurement_end(
+                timestamp + self.steps.plan.measure_end_s
+            )
 
     def start_collectors(self):
         event_ids = read_event_inventory(

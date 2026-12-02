@@ -67,6 +67,7 @@ def observe_recovery(
     interval_s=0.5,
     deadline_s=45.0,
     required_consecutive=2,
+    measurement_end_at=None,
     clock=time.monotonic,
     sleep=time.sleep,
 ):
@@ -94,7 +95,17 @@ def observe_recovery(
     ):
         raise ValueError("invalid recovery settings")
 
-    deadline = ready_at + deadline_s
+    observation_deadline = ready_at + deadline_s
+
+    if measurement_end_at is not None:
+        if not math.isfinite(measurement_end_at):
+            raise ValueError("Fim da medição inválido.")
+
+    deadline = (
+        min(observation_deadline, measurement_end_at)
+        if measurement_end_at is not None
+        else observation_deadline
+    )
 
     first = None
     confirmed = None
@@ -102,6 +113,7 @@ def observe_recovery(
     streak = 0
     samples = 0
     conclusive_samples = 0
+    eligible_conclusive_samples = 0
     inconclusive_samples = 0
 
     violations = set()
@@ -168,8 +180,22 @@ def observe_recovery(
             else:
                 inconclusive_samples += 1
 
-            for row in observations.values():
-                violations.update(row.violations)
+            within_measurement = (
+                measurement_end_at is None
+                or ended < measurement_end_at
+            )
+
+            eligible = (
+                within_measurement
+                and ended <= observation_deadline
+            )
+
+            if conclusive and eligible:
+                eligible_conclusive_samples += 1
+
+            if within_measurement:
+                for row in observations.values():
+                    violations.update(row.violations)
 
             positive = None
             negative = None
@@ -196,8 +222,10 @@ def observe_recovery(
                 "conclusive": conclusive,
                 "consistent": consistent,
                 "within_observation_deadline": (
-                    ended <= deadline
+                    ended <= observation_deadline
                 ),
+                "within_measurement_window": within_measurement,
+                "eligible_for_confirmation": eligible,
                 "drift_positive": positive,
                 "drift_negative": negative,
                 "drift_absolute": (
@@ -218,7 +246,7 @@ def observe_recovery(
 
             stream.flush()
 
-            if ended > deadline:
+            if not eligible:
                 break
 
             if consistent:
@@ -244,9 +272,14 @@ def observe_recovery(
             sleep(min(interval_s, remaining))
 
     if confirmed is None:
+        sufficient_window = (
+            measurement_end_at is None
+            or measurement_end_at - ready_at >= REDIS_THRESHOLD_S
+        )
+
         state = (
             "not_converged"
-            if conclusive_samples
+            if eligible_conclusive_samples and sufficient_window
             else "inconclusive"
         )
 
